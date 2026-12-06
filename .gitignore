@@ -28,7 +28,8 @@ src-tauri/gen/schemas
 /models
 
 # Proprietary AI runtime binaries & models
-libraries/
+libraries/*
+!libraries/fetch_qualcomm_library.sh
 *.litertlm
 *.bin
 *.onnx

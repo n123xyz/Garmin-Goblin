@@ -14,13 +14,24 @@ open class BuildTask : DefaultTask() {
 
     @TaskAction
     fun assemble() {
-        val ndk = System.getenv("NDK_HOME") ?: System.getenv("NDK") ?: "/home/user/Android/Sdk/ndk/30.0.14904198"
+        val ndk = System.getenv("NDK_HOME")
+            ?: System.getenv("ANDROID_NDK_HOME")
+            ?: System.getenv("NDK")
+            ?: throw GradleException("NDK_HOME / ANDROID_NDK_HOME environment variable must be set")
+
         val targetTriple = when (target) {
             "aarch64" -> "aarch64-linux-android"
             "armv7" -> "armv7-linux-androideabi"
             "i686" -> "i686-linux-android"
             "x86_64" -> "x86_64-linux-android"
             else -> "aarch64-linux-android"
+        }
+        val abiDir = when (target) {
+            "aarch64" -> "arm64-v8a"
+            "armv7" -> "armeabi-v7a"
+            "i686" -> "x86"
+            "x86_64" -> "x86_64"
+            else -> "arm64-v8a"
         }
         val clangTarget = when (target) {
             "aarch64" -> "aarch64-linux-android24-clang"
@@ -38,12 +49,18 @@ open class BuildTask : DefaultTask() {
         }
 
         val llvmBin = File(ndk, "toolchains/llvm/prebuilt/linux-x86_64/bin")
+        val cargoBin = File(System.getProperty("user.home"), ".cargo/bin").absolutePath
         val targetEnvKey = targetTriple.uppercase().replace("-", "_")
         val targetEnvKeySmall = targetTriple.replace("-", "_")
 
-        val releaseFlag = if (release == true) "--release" else ""
+        val repoRoot = File(project.projectDir, rootDirRel ?: "../../../").canonicalFile
+        val srcTauriDir = File(repoRoot, "src-tauri").canonicalFile
+        val isRelease = release == true
+        val releaseFlag = if (isRelease) "--release" else ""
+        val profileDir = if (isRelease) "release" else "debug"
+
         val cmd = """
-            export PATH=/home/user/.cargo/bin:${llvmBin.absolutePath}:${'$'}PATH
+            export PATH=${cargoBin}:${llvmBin.absolutePath}:${'$'}PATH
             export CC_$targetEnvKeySmall=${File(llvmBin, clangTarget).absolutePath}
             export CXX_$targetEnvKeySmall=${File(llvmBin, clangCppTarget).absolutePath}
             export AR_$targetEnvKeySmall=${File(llvmBin, "llvm-ar").absolutePath}
@@ -53,9 +70,22 @@ open class BuildTask : DefaultTask() {
         """.trimIndent()
 
         project.exec {
-            workingDir(File("/home/user/Documents/garmin/garmin-goblin/src-tauri"))
+            workingDir(srcTauriDir)
             executable("bash")
             args("-c", cmd)
         }.assertNormalExitValue()
+
+        val builtSo = File(srcTauriDir, "target/$targetTriple/$profileDir/libgarmin_goblin_lib.so")
+        if (!builtSo.exists()) {
+            throw GradleException("Expected built Rust library not found at: ${builtSo.absolutePath}")
+        }
+
+        val jniOutDir = File(project.projectDir, "src/main/jniLibs/$abiDir")
+        jniOutDir.mkdirs()
+        val destSo = File(jniOutDir, "libgarmin_goblin_lib.so")
+        if (destSo.exists() || java.nio.file.Files.isSymbolicLink(destSo.toPath())) {
+            destSo.delete()
+        }
+        builtSo.copyTo(destSo, overwrite = true)
     }
 }
