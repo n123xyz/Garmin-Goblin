@@ -1,7 +1,7 @@
 <script lang="ts">
-  import { onMount, onDestroy } from 'svelte';
+  import { onDestroy } from 'svelte';
   import type { GpsRouteTrack } from '$lib/types/garmin';
-  import { Navigation, Mountain, Gauge, Thermometer, Wind, ShieldCheck, ShieldAlert, Eye, EyeOff } from 'lucide-svelte';
+  import { Navigation, ShieldCheck, ShieldAlert } from 'lucide-svelte';
   import { invoke } from '@tauri-apps/api/core';
   import 'leaflet/dist/leaflet.css';
 
@@ -23,40 +23,66 @@
     originalCount: 0,
     cloakedCount: 0
   });
+  let isInitializing = false;
 
   $effect(() => {
     if (selectedTrackId) {
       activeTrackId = selectedTrackId;
     } else if (!activeTrackId && tracks.length > 0) {
       activeTrackId = tracks[0].id;
+    } else if (activeTrackId && !tracks.some(t => t.id === activeTrackId) && tracks.length > 0) {
+      activeTrackId = tracks[0].id;
     }
   });
 
   let activeTrack = $derived(tracks.find(t => t.id === activeTrackId) || tracks[0]);
 
-  onMount(async () => {
-    if (typeof window === 'undefined' || !mapContainer || !activeTrack || !activeTrack.coordinates?.length) return;
-
+  async function initOrUpdateMap() {
+    if (typeof window === 'undefined' || !mapContainer || !activeTrack || !activeTrack.coordinates?.length || isInitializing) return;
+    isInitializing = true;
     try {
       const L = await import('leaflet');
 
-      mapInstance = L.map(mapContainer, {
-        zoomControl: false,
-        attributionControl: true
-      }).setView(activeTrack.coordinates[0], 14);
+      if (!mapInstance) {
+        mapInstance = L.map(mapContainer, {
+          zoomControl: false,
+          attributionControl: true
+        }).setView(activeTrack.coordinates[0], 14);
 
-      // Official standard OpenStreetMap tile layer for Leaflet
-      L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
-        maxZoom: 19,
-        attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
-      }).addTo(mapInstance);
+        L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+          maxZoom: 19,
+          attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
+        }).addTo(mapInstance);
 
-      // Standard Leaflet Zoom Control
-      L.control.zoom({ position: 'bottomright' }).addTo(mapInstance);
+        L.control.zoom({ position: 'bottomright' }).addTo(mapInstance);
+      }
 
       await renderCurrentTrack(L);
+
+      setTimeout(() => {
+        if (mapInstance) {
+          mapInstance.invalidateSize();
+        }
+      }, 150);
+      setTimeout(() => {
+        if (mapInstance && polylineLayer) {
+          mapInstance.invalidateSize();
+          mapInstance.fitBounds(polylineLayer.getBounds(), { padding: [30, 30] });
+        }
+      }, 350);
     } catch (e) {
-      console.error('Failed to initialize Leaflet Map:', e);
+      console.error('Failed to initialize or update Leaflet Map:', e);
+    } finally {
+      isInitializing = false;
+    }
+  }
+
+  $effect(() => {
+    // React to map container binding, active track changes, or cloak toggling
+    if (mapContainer && activeTrack && activeTrack.coordinates?.length) {
+      const _track = activeTrackId;
+      const _cloak = privacyCloakEnabled;
+      initOrUpdateMap();
     }
   });
 
@@ -78,7 +104,7 @@
 
     let coordsToRender: [number, number][] = activeTrack.coordinates;
 
-    if (privacyCloakEnabled) {
+    if (privacyCloakEnabled && coordsToRender.length > 2) {
       try {
         const cloaked: any = await invoke('cloak_gps_track', {
           coords: activeTrack.coordinates,
@@ -140,16 +166,14 @@
 
   function selectTrack(trackId: string) {
     activeTrackId = trackId;
-    renderCurrentTrack();
   }
 
   function togglePrivacyCloak() {
     privacyCloakEnabled = !privacyCloakEnabled;
-    renderCurrentTrack();
   }
 </script>
 
-<div class="bg-zinc-900/90 border border-zinc-800 rounded-3xl p-5 md:p-6 shadow-xl space-y-4">
+<div id="leaflet-map-view" class="bg-zinc-900/90 border border-zinc-800 rounded-3xl p-5 md:p-6 shadow-xl space-y-4">
   <!-- Header with Track Selector & Privacy Toggle -->
   <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-zinc-800/80 pb-3">
     <div class="flex items-center gap-2.5">
@@ -185,7 +209,7 @@
         </button>
 
         <!-- Track Selector Pills -->
-        <div class="flex items-center gap-1.5 overflow-x-auto pb-1 sm:pb-0">
+        <div class="flex items-center gap-1.5 overflow-x-auto pb-1 sm:pb-0 no-scrollbar">
           {#each tracks as track}
             <button
               onclick={() => selectTrack(track.id)}

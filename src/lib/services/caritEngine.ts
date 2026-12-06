@@ -3,7 +3,7 @@ import type { CaritTrialDef } from '$lib/data/caritConditions';
 import type { CaritTrialRecord, CaritSessionSummary, PrepotencyMetric } from '$lib/types/carit';
 
 export const SHAPE_DURATION_MS = 600; // Shape display duration
-export const RESPONSE_WINDOW_MS = 800; // Total window for valid response (600ms shape + 200ms shoulder)
+export const RESPONSE_WINDOW_MS = 1000; // Total window for valid response (600ms shape + 400ms shoulder)
 
 export type EngineState = 
   | 'IDLE' 
@@ -17,6 +17,7 @@ export interface EngineCallbacks {
   onStateChange: (state: EngineState) => void;
   onTrialStart: (trialIndex: number, trial: CaritTrialDef) => void;
   onTrialOutcome: (record: CaritTrialRecord) => void;
+  onImmediateResponse?: (trial: CaritTrialDef, rt: number, outcome: 'Hit' | 'FalseAlarm') => void;
   onCountdownTick: (count: number) => void;
   onFinished: (summary: CaritSessionSummary, records: CaritTrialRecord[]) => void;
 }
@@ -73,22 +74,29 @@ export class CaritEngine {
   }
 
   // Called when the user presses `<Space>` or taps the mobile action surface
-  public handleUserAction() {
+  public handleUserAction(): boolean {
     if (this.state !== 'SHAPE' && this.state !== 'SHOULDER') {
-      return; // Outside the valid response window
+      return false; // Outside the valid response window
     }
 
     if (this.hasRespondedThisTrial) {
-      return; // Already registered response for this trial
+      return false; // Already registered response for this trial
     }
 
     const now = performance.now();
     const rt = Math.round(now - this.shapeOnsetTimestamp);
 
-    if (rt >= 0 && rt <= RESPONSE_WINDOW_MS) {
+    if (rt >= 50 && rt <= RESPONSE_WINDOW_MS) {
       this.hasRespondedThisTrial = true;
       this.trialReactionTime = rt;
+      if (this.currentTrialIndex >= 0 && this.currentTrialIndex < this.conditions.length) {
+        const trial = this.conditions[this.currentTrialIndex];
+        const outcome = trial.corrAns === 'go' ? 'Hit' : 'FalseAlarm';
+        this.callbacks.onImmediateResponse?.(trial, rt, outcome);
+      }
+      return true;
     }
+    return false;
   }
 
   private nextTrial() {
@@ -108,22 +116,24 @@ export class CaritEngine {
     this.shapeOnsetTimestamp = performance.now();
     this.callbacks.onTrialStart(this.currentTrialIndex, trial);
 
+    const shoulderDurationMs = RESPONSE_WINDOW_MS - SHAPE_DURATION_MS; // 400ms
+
     this.timerId = setTimeout(() => {
-      // Phase 2: Shoulder Window (200ms) into Fixation
+      // Phase 2: Shoulder Window (400ms) into Fixation
       this.setState('SHOULDER');
 
       this.timerId = setTimeout(() => {
-        // Evaluate Trial Outcome at end of 800ms response window
+        // Evaluate Trial Outcome at end of 1000ms response window
         this.evaluateTrial(trial);
 
         // Phase 3: Remainder of ISI Fixation
         this.setState('ISI');
-        const remainingIsiMs = Math.max(100, Math.round(trial.isiSec * 1000) - 200);
+        const remainingIsiMs = Math.max(100, Math.round(trial.isiSec * 1000) - shoulderDurationMs);
 
         this.timerId = setTimeout(() => {
           this.nextTrial();
         }, remainingIsiMs);
-      }, RESPONSE_WINDOW_MS - SHAPE_DURATION_MS); // 200ms
+      }, shoulderDurationMs); // 400ms
     }, SHAPE_DURATION_MS); // 600ms
   }
 
@@ -240,11 +250,26 @@ export class CaritEngine {
     const dPrime = parseFloat((zHit - zFa).toFixed(2));
 
     // Cognitive Readiness Score (0 - 100):
-    // 40% Inhibitory Accuracy (NoGo), 30% Go Accuracy, 30% Speed Efficiency (relative to 300-600ms benchmark)
-    const speedScore = meanRtMs > 0 ? Math.max(0, Math.min(100, Math.round(100 - ((meanRtMs - 280) / 4.0)))) : 50;
-    const cognitiveScore = Math.max(1, Math.min(100, Math.round(
-      (nogoAccuracy * 40) + (goAccuracy * 30) + (speedScore * 0.3)
-    )));
+    // 40% Go Accuracy, 40% Inhibitory Accuracy (NoGo), 20% Speed Efficiency (relative to 280-680ms benchmark)
+    let speedScore = 0;
+    let cognitiveScore = 0;
+
+    if (hitCount > 0) {
+      speedScore = Math.max(0, Math.min(100, Math.round(100 - ((meanRtMs - 280) / 4.0))));
+      cognitiveScore = Math.max(1, Math.min(100, Math.round(
+        (goAccuracy * 40) + (nogoAccuracy * 40) + (speedScore * 0.2)
+      )));
+
+      // Penalize withholding all or almost all presses:
+      // If Go accuracy is below 30%, scale score down proportionately
+      if (goAccuracy < 0.3) {
+        cognitiveScore = Math.round(cognitiveScore * (goAccuracy / 0.3));
+      }
+    } else {
+      // 0 hits registered: user did not perform Go responses (or test missed all inputs)
+      speedScore = 0;
+      cognitiveScore = 0;
+    }
 
     // Prepotency stats
     const prepotencyStats: PrepotencyMetric[] = [];
@@ -261,8 +286,12 @@ export class CaritEngine {
     });
 
     // Goblin XP & Gold calculation
-    const xpAwarded = Math.round(cognitiveScore * 1.5 + (this.mode === 'full_scan' ? 80 : 35));
-    const goldAwarded = Math.round(cognitiveScore * 0.4 + (nogoAccuracy > 0.9 ? 15 : 5));
+    const xpAwarded = cognitiveScore > 0 
+      ? Math.round(cognitiveScore * 1.5 + (this.mode === 'full_scan' ? 80 : 35))
+      : 0;
+    const goldAwarded = cognitiveScore > 0 
+      ? Math.round(cognitiveScore * 0.4 + (nogoAccuracy > 0.9 ? 15 : 5))
+      : 0;
 
     const now = new Date();
     const dateStr = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;

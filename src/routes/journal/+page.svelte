@@ -7,7 +7,7 @@
     X, Clock, Tag, BookOpen, Compass, LayoutGrid, Columns, Mic, Square
   } from 'lucide-svelte';
   import { 
-    journalState, loadCalendarMonth, setSelectedDate, 
+    journalState, loadCalendarMonth, loadCalendarRange, setSelectedDate, 
     saveFoodLog, deleteFoodLog, saveEmotionalLog, deleteEmotionalLog,
     type FoodLog, type EmotionalLog, type CalendarDaySummary 
   } from '$lib/state/journal.svelte';
@@ -96,15 +96,24 @@
     }
   }
 
+  function getTodayDateStr(): string {
+    const now = new Date();
+    return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+  }
+
+  async function loadWeek(startDate: Date): Promise<void> {
+    const dates = getWeekDateStrings(startDate);
+    const startStr = dates[0];
+    const endStr = dates[6];
+    await loadCalendarRange(startStr, endStr);
+  }
+
   onMount(async () => {
     await syncDeviceCalendar();
     await loadCalendarMonth();
-    if (journalState.calendarData && journalState.calendarData.days.length > 0) {
-      const today = journalState.calendarData.days.find((d) => d.isToday);
-      if (today) {
-        setSelectedDate(today.date);
-      }
-    }
+    await loadWeek(currentWeekStart);
+    const todayStr = getTodayDateStr();
+    setSelectedDate(todayStr);
   });
 
   function getWeekDateStrings(startDate: Date): string[] {
@@ -127,7 +136,7 @@
     const allDays = journalState.calendarData?.days || [];
     
     for (const dateStr of weekDateStrings) {
-      const found = allDays.find((d) => d.date === dateStr);
+      const found = journalState.daysByDate[dateStr] || allDays.find((d) => d.date === dateStr);
       if (found) {
         list.push(found);
       } else {
@@ -160,9 +169,7 @@
   });
 
   function isDateToday(dateStr: string): boolean {
-    const now = new Date();
-    const todayStr = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
-    return dateStr === todayStr;
+    return dateStr === getTodayDateStr();
   }
 
   function formatWeekRange(startDate: Date): string {
@@ -176,31 +183,60 @@
     return `${sMonth} ${startDate.getDate()} - ${eMonth} ${end.getDate()}, ${end.getFullYear()}`;
   }
 
-  function handlePrevWeek() {
+  async function handlePrevWeek() {
     const prev = new Date(currentWeekStart);
     prev.setDate(currentWeekStart.getDate() - 7);
     currentWeekStart = prev;
+
+    const dates = getWeekDateStrings(prev);
+    const todayStr = getTodayDateStr();
+    let targetDate = dates[0];
+    if (dates.includes(todayStr)) {
+      targetDate = todayStr;
+    } else {
+      const currentSelected = new Date(journalState.selectedDate + 'T00:00:00');
+      const dayIndex = (currentSelected.getDay() + 6) % 7;
+      if (dayIndex >= 0 && dayIndex < 7) {
+        targetDate = dates[dayIndex];
+      }
+    }
+
+    setSelectedDate(targetDate);
+    await loadWeek(prev);
     ensureMonthLoaded(prev);
   }
 
-  function handleNextWeek() {
+  async function handleNextWeek() {
     const next = new Date(currentWeekStart);
     next.setDate(currentWeekStart.getDate() + 7);
     currentWeekStart = next;
+
+    const dates = getWeekDateStrings(next);
+    const todayStr = getTodayDateStr();
+    let targetDate = dates[0];
+    if (dates.includes(todayStr)) {
+      targetDate = todayStr;
+    } else {
+      const currentSelected = new Date(journalState.selectedDate + 'T00:00:00');
+      const dayIndex = (currentSelected.getDay() + 6) % 7;
+      if (dayIndex >= 0 && dayIndex < 7) {
+        targetDate = dates[dayIndex];
+      }
+    }
+
+    setSelectedDate(targetDate);
+    await loadWeek(next);
     ensureMonthLoaded(next);
   }
 
-  function handleToday() {
-    const d = new Date();
-    const day = d.getDay();
-    const diff = d.getDate() - day + (day === 0 ? -6 : 1);
-    const monday = new Date(d.setDate(diff));
-    monday.setHours(0, 0, 0, 0);
+  async function handleToday() {
+    const monday = getInitialMonday();
     currentWeekStart = monday;
     
     const now = new Date();
-    const dateStr = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+    const dateStr = getTodayDateStr();
     setSelectedDate(dateStr);
+    await loadWeek(monday);
     ensureMonthLoaded(now);
   }
 
@@ -209,6 +245,27 @@
     const month = date.getMonth() + 1;
     if (journalState.currentYear !== year || journalState.currentMonth !== month) {
       loadCalendarMonth(year, month);
+    }
+  }
+
+  function switchToWeekView() {
+    viewMode = 'week';
+    if (journalState.selectedDate) {
+      const dt = new Date(journalState.selectedDate + 'T00:00:00');
+      const day = dt.getDay();
+      const diff = dt.getDate() - day + (day === 0 ? -6 : 1);
+      const monday = new Date(dt.setDate(diff));
+      monday.setHours(0, 0, 0, 0);
+      currentWeekStart = monday;
+      loadWeek(monday);
+    }
+  }
+
+  function switchToMonthView() {
+    viewMode = 'month';
+    if (journalState.selectedDate) {
+      const dt = new Date(journalState.selectedDate + 'T00:00:00');
+      ensureMonthLoaded(dt);
     }
   }
 
@@ -375,14 +432,14 @@
       <!-- Week vs Month Toggle -->
       <div class="flex items-center bg-zinc-900 border border-zinc-800 rounded-2xl p-1 shadow-sm">
         <button
-          onclick={() => viewMode = 'week'}
+          onclick={switchToWeekView}
           class="flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer {viewMode === 'week' ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 shadow-sm' : 'text-zinc-400 hover:text-zinc-200'}"
         >
           <Columns class="w-3.5 h-3.5" />
           <span>Week</span>
         </button>
         <button
-          onclick={() => viewMode = 'month'}
+          onclick={switchToMonthView}
           class="flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer {viewMode === 'month' ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 shadow-sm' : 'text-zinc-400 hover:text-zinc-200'}"
         >
           <LayoutGrid class="w-3.5 h-3.5" />

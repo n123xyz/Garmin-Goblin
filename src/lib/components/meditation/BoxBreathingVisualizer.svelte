@@ -1,7 +1,7 @@
 <script lang="ts">
   interface Props {
     isActive: boolean;
-    phase: 'Inhale' | 'Hold Full' | 'Exhale' | 'Hold Empty';
+    phase: 'Prepare' | 'Inhale' | 'Hold Full' | 'Exhale' | 'Hold Empty';
     secondsRemainingInPhase: number;
     phaseProgress: number; // 0 to 100%
   }
@@ -14,6 +14,7 @@
   }: Props = $props();
 
   const phaseColor: Record<string, { ring: string; glow: string; text: string; bg: string }> = {
+    'Prepare': { ring: '#38bdf8', glow: 'rgba(56, 189, 248, 0.4)', text: 'text-sky-300', bg: 'from-sky-500/20' },
     'Inhale': { ring: '#06b6d4', glow: 'rgba(6, 182, 212, 0.4)', text: 'text-cyan-300', bg: 'from-cyan-500/20' },
     'Hold Full': { ring: '#10b981', glow: 'rgba(16, 185, 129, 0.4)', text: 'text-emerald-300', bg: 'from-emerald-500/20' },
     'Exhale': { ring: '#a855f7', glow: 'rgba(168, 85, 247, 0.4)', text: 'text-purple-300', bg: 'from-purple-500/20' },
@@ -80,7 +81,7 @@
   <!-- Center Status & Second Counter -->
   <div class="absolute inset-0 flex flex-col items-center justify-center text-center pointer-events-none">
     <span class="text-[11px] font-mono uppercase tracking-widest text-zinc-400 font-extrabold mb-0.5">
-      4-4-4-4
+      {phase === 'Prepare' ? 'GET READY' : '4-4-4-4'}
     </span>
     <span class="text-4xl md:text-5xl font-mono font-black {theme.text} tracking-tight">
       {secondsRemainingInPhase}s

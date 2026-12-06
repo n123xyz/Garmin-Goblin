@@ -196,7 +196,25 @@ fn value_to_string(val: &Value) -> Option<String> {
         Value::Timestamp(dt) => {
             Some(dt.with_timezone(&chrono::Local).format("%Y-%m-%d %H:%M:%S").to_string())
         }
-        Value::Enum(e) => Some(format!("{}", e)),
+        Value::Enum(e) => {
+            Some(match *e {
+                1 => "awake".to_string(),
+                2 => "light".to_string(),
+                3 => "deep".to_string(),
+                4 => "rem".to_string(),
+                _ => format!("{}", e),
+            })
+        }
+        Value::SInt8(i) => Some(format!("{}", i)),
+        Value::SInt16(i) => Some(format!("{}", i)),
+        Value::SInt32(i) => Some(format!("{}", i)),
+        Value::SInt64(i) => Some(format!("{}", i)),
+        Value::UInt8(u) => Some(format!("{}", u)),
+        Value::UInt16(u) => Some(format!("{}", u)),
+        Value::UInt32(u) => Some(format!("{}", u)),
+        Value::UInt64(u) => Some(format!("{}", u)),
+        Value::Float32(f) => Some(format!("{}", f)),
+        Value::Float64(f) => Some(format!("{}", f)),
         Value::Array(arr) => arr.first().and_then(value_to_string),
         _ => None,
     }
@@ -204,6 +222,89 @@ fn value_to_string(val: &Value) -> Option<String> {
 
 pub fn semicircles_to_degrees(semicircles: f64) -> f64 {
     semicircles * (180.0 / 2147483648.0)
+}
+
+pub fn calculate_sleep_durations(
+    sleep_stages: &[(String, i64)],
+    official_duration: Option<u32>,
+) -> (u32, u32, u32, u32, u32) {
+    if sleep_stages.len() < 2 {
+        return (0, 0, 0, 0, 0);
+    }
+
+    let mut sorted_stages = sleep_stages.to_vec();
+    sorted_stages.sort_by_key(|s| s.1);
+
+    let mut deep_acc = 0u32;
+    let mut rem_acc = 0u32;
+    let mut light_acc = 0u32;
+    let mut awake_acc = 0u32;
+
+    let is_sleep_stage = |s: &str| -> bool {
+        let sl = s.to_lowercase();
+        sl.contains("deep") || sl == "3" 
+            || sl.contains("rem") || sl == "4" 
+            || sl.contains("light") || sl == "2" 
+            || sl.contains("unmeasurable") || sl == "0"
+    };
+
+    let first_sleep_idx = sorted_stages.iter().position(|s| is_sleep_stage(&s.0));
+    let last_sleep_idx = sorted_stages.iter().rposition(|s| is_sleep_stage(&s.0));
+
+    let num_stages = sorted_stages.len();
+    for i in 0..num_stages - 1 {
+        let stage = &sorted_stages[i].0;
+        let t0 = sorted_stages[i].1;
+        let t1 = sorted_stages[i + 1].1;
+        if t1 > t0 {
+            let diff = (t1 - t0).clamp(0, 54000) as u32;
+            let s_lower = stage.to_lowercase();
+
+            if s_lower.contains("deep") || s_lower == "3" {
+                deep_acc += diff;
+            } else if s_lower.contains("rem") || s_lower == "4" {
+                rem_acc += diff;
+            } else if s_lower.contains("awake") || s_lower == "1" {
+                // Only accumulate awake time within the nocturnal sleep session.
+                // Trailing awake periods occurring after the last sleep stage represent morning
+                // wakefulness (e.g. from wake-up until watch sync hours later) and must not be
+                // counted as in-bed sleep awake time.
+                let is_trailing = match last_sleep_idx {
+                    Some(last_idx) => i >= last_idx,
+                    None => true,
+                };
+                let is_leading = match first_sleep_idx {
+                    Some(first_idx) => i < first_idx,
+                    None => true,
+                };
+
+                if !is_trailing && !is_leading {
+                    // Intra-sleep awakening (WASO - Wake After Sleep Onset)
+                    awake_acc += diff.min(900);
+                } else if is_leading {
+                    // Sleep onset latency in bed (cap to max 5m)
+                    awake_acc += diff.min(300);
+                }
+            } else {
+                // "light", "2", "unmeasurable", "0", and any other unclassified sleep epochs
+                // In clinical sleep staging and Garmin Firstbeat, unmeasurable epochs are counted as light sleep
+                light_acc += diff;
+            }
+        }
+    }
+
+    let current_stage_total = deep_acc + rem_acc + light_acc;
+    let final_sleep_dur = if let Some(official_dur) = official_duration {
+        if official_dur > current_stage_total {
+            let diff = (official_dur - current_stage_total).min(54000);
+            light_acc += diff;
+        }
+        official_dur.min(54000)
+    } else {
+        current_stage_total.min(54000)
+    };
+
+    (deep_acc, rem_acc, light_acc, awake_acc, final_sleep_dur)
 }
 
 pub fn parse_fit_bytes(bytes: &[u8]) -> Result<ParsedFitActivity, String> {
@@ -531,7 +632,21 @@ pub fn parse_fit_bytes(bytes: &[u8]) -> Result<ParsedFitActivity, String> {
                     for f in record.fields() {
                         let fn_lower = f.name().to_lowercase();
                         if fn_lower == "sleep_level" || fn_lower == "level" {
-                            if let Some(s) = value_to_string(f.value()) { st_name = s.to_lowercase(); }
+                            if let Some(s) = value_to_string(f.value()) { 
+                                st_name = s.to_lowercase(); 
+                            }
+                            if st_name.is_empty() {
+                                if let Some(u) = value_to_u32(f.value()) {
+                                    st_name = match u {
+                                        0 => "unmeasurable".to_string(),
+                                        1 => "awake".to_string(),
+                                        2 => "light".to_string(),
+                                        3 => "deep".to_string(),
+                                        4 => "rem".to_string(),
+                                        _ => format!("{}", u),
+                                    };
+                                }
+                            }
                         }
                         if fn_lower == "timestamp" {
                             if let Some(ts) = value_to_epoch_sec(f.value()) { st_ts = ts; }
@@ -614,45 +729,12 @@ pub fn parse_fit_bytes(bytes: &[u8]) -> Result<ParsedFitActivity, String> {
     }
 
     if sleep_stages.len() >= 2 {
-        sleep_stages.sort_by_key(|s| s.1);
-        let mut deep_acc = 0u32;
-        let mut rem_acc = 0u32;
-        let mut light_acc = 0u32;
-        let mut awake_acc = 0u32;
-
-        for w in sleep_stages.windows(2) {
-            let stage = &w[0].0;
-            let t0 = w[0].1;
-            let t1 = w[1].1;
-            if t1 > t0 {
-                let diff = (t1 - t0).clamp(0, 21600) as u32; // Allow normal physiological stage blocks
-                if stage.contains("deep") {
-                    deep_acc += diff;
-                } else if stage.contains("rem") {
-                    rem_acc += diff;
-                } else if stage.contains("light") {
-                    light_acc += diff;
-                } else if stage.contains("awake") {
-                    awake_acc += diff;
-                }
-            }
-        }
-
-        if deep_acc > 0 { sleep_deep_sec = Some(deep_acc); }
-        if rem_acc > 0 { sleep_rem_sec = Some(rem_acc); }
-        if light_acc > 0 { sleep_light_sec = Some(light_acc); }
-        if awake_acc > 0 { sleep_awake_sec = Some(awake_acc); }
-
-        let t_first = sleep_stages.first().map(|s| s.1).unwrap_or(0);
-        let t_last = sleep_stages.last().map(|s| s.1).unwrap_or(0);
-        let total_window = if t_last > t_first { (t_last - t_first) as u32 } else { 0 };
-
-        let total_calc = deep_acc + rem_acc + light_acc;
-        if total_calc > 0 {
-            sleep_duration_sec = Some(total_calc.min(54000));
-        } else if total_window > awake_acc {
-            sleep_duration_sec = Some((total_window - awake_acc).min(54000));
-        }
+        let (d, r, l, a, tot) = calculate_sleep_durations(&sleep_stages, sleep_duration_sec);
+        if sleep_deep_sec.is_none() && d > 0 { sleep_deep_sec = Some(d); }
+        if sleep_rem_sec.is_none() && r > 0 { sleep_rem_sec = Some(r); }
+        if sleep_light_sec.is_none() && l > 0 { sleep_light_sec = Some(l); }
+        if sleep_awake_sec.is_none() { sleep_awake_sec = Some(a); }
+        if sleep_duration_sec.is_none() && tot > 0 { sleep_duration_sec = Some(tot); }
     }
 
     if distance_meters == 0.0 && max_record_dist > 0.0 { distance_meters = max_record_dist; }
@@ -790,6 +872,7 @@ pub fn ingest_parsed_fit(
                 max_hr: parsed.max_hr as i32,
                 aerobic_training_effect: parsed.aerobic_training_effect.unwrap_or(0.0) as f64,
                 anaerobic_training_effect: parsed.anaerobic_training_effect.unwrap_or(0.0) as f64,
+                has_gps: !parsed.gps_track.is_empty(),
             };
             return Ok(FitImportResult {
                 success: true,
@@ -849,6 +932,7 @@ pub fn ingest_parsed_fit(
             max_hr: parsed.max_hr as i32,
             aerobic_training_effect: parsed.aerobic_training_effect.unwrap_or(0.0) as f64,
             anaerobic_training_effect: parsed.anaerobic_training_effect.unwrap_or(0.0) as f64,
+            has_gps: false,
         };
         return Ok(FitImportResult {
             success: true,
@@ -868,11 +952,17 @@ pub fn ingest_parsed_fit(
     let mut inserted_activity_id: i64 = 0;
 
     if is_workout {
+        let gps_track_json = if !parsed.gps_track.is_empty() {
+            serde_json::to_string(&parsed.gps_track).ok()
+        } else {
+            None
+        };
+
         tx.execute(
             "INSERT INTO garmin_activities (
                 activity_type, title, start_time, duration_sec, distance_meters,
-                calories, avg_hr, max_hr, aerobic_training_effect, anaerobic_training_effect, fit_sha256
-            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+                calories, avg_hr, max_hr, aerobic_training_effect, anaerobic_training_effect, fit_sha256, gps_track
+            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
             rusqlite::params![
                 &parsed.sport,
                 &parsed.title,
@@ -885,12 +975,20 @@ pub fn ingest_parsed_fit(
                 parsed.aerobic_training_effect.unwrap_or(0.0) as f64,
                 parsed.anaerobic_training_effect.unwrap_or(0.0) as f64,
                 raw_fit_hash,
+                gps_track_json,
             ],
         ).map_err(|e| {
             eprintln!("[GarminGoblin] Failed to insert activity into garmin_activities: {}", e);
             format!("Database insert failed: {}", e)
         })?;
         inserted_activity_id = tx.last_insert_rowid();
+    }
+
+    if let Some(ref hash) = raw_fit_hash {
+        let _ = tx.execute(
+            "INSERT OR IGNORE INTO garmin_synced_files (file_hash) VALUES (?1)",
+            rusqlite::params![hash],
+        );
     }
 
     tx.execute(
@@ -977,6 +1075,7 @@ pub fn ingest_parsed_fit(
         max_hr: parsed.max_hr as i32,
         aerobic_training_effect: parsed.aerobic_training_effect.unwrap_or(0.0) as f64,
         anaerobic_training_effect: parsed.anaerobic_training_effect.unwrap_or(0.0) as f64,
+        has_gps: !parsed.gps_track.is_empty(),
     };
 
     Ok(FitImportResult {
@@ -1002,4 +1101,68 @@ pub fn ingest_parsed_fit(
 
 fn chrono_or_system_time() -> String {
     chrono::Local::now().format("%Y-%m-%d %H:%M:%S").to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_trailing_wake_excluded_and_unmeasurable_mapped_to_light() {
+        // Simulate a night of sleep matching the user's issue:
+        // 1. Initial sleep stages (light, deep)
+        // 2. Unmeasurable epoch during sleep (e.g. 45 min, should be light sleep)
+        // 3. Intra-sleep nocturnal awakening of 2 minutes
+        // 4. REM cycle
+        // 5. Final morning awakening followed by 1h 37m trailing wake before watch sync
+        let base_ts = 1757500000i64;
+        let stages = vec![
+            ("light".to_string(), base_ts),                        // 00:00:00 (2700s)
+            ("deep".to_string(), base_ts + 2700),                  // 00:45:00 (4500s deep)
+            ("unmeasurable".to_string(), base_ts + 7200),          // 02:00:00 (2700s unmeasurable -> light)
+            ("light".to_string(), base_ts + 9900),                 // 02:45:00 (3600s light)
+            ("awake".to_string(), base_ts + 13500),                // 03:45:00 (120s nocturnal awakening)
+            ("rem".to_string(), base_ts + 13620),                  // 03:47:00 (5400s rem)
+            ("light".to_string(), base_ts + 19020),                // 05:17:00 (5400s light)
+            ("awake".to_string(), base_ts + 24420),                // 06:47:00 (wake up time!)
+            ("awake".to_string(), base_ts + 24420 + 5820),         // 08:24:00 (watch sync 1h 37m / 5820s later)
+        ];
+
+        let (deep, rem, light, awake, total) = calculate_sleep_durations(&stages, None);
+
+        // Awake must be exactly 2 minutes (120s), NOT 1h 37m!
+        assert_eq!(awake, 120, "Awake time should be 2 minutes, trailing morning wakefulness excluded");
+        // Deep should be 4500s (1h 15m)
+        assert_eq!(deep, 4500);
+        // REM should be 5400s (1h 30m)
+        assert_eq!(rem, 5400);
+        // Light should include light (2700 + 3600 + 5400 = 11700s) + unmeasurable (2700s) = 14400s (4h 00m)
+        assert_eq!(light, 14400, "Light sleep must include unmeasurable epochs");
+        // Total sleep time is deep + rem + light = 24300s (6h 45m)
+        assert_eq!(total, 4500 + 5400 + 14400);
+    }
+
+    #[test]
+    fn test_official_duration_diff_allocated_to_light_not_rem() {
+        let base_ts = 1757500000i64;
+        let stages = vec![
+            ("light".to_string(), base_ts),
+            ("deep".to_string(), base_ts + 3600),
+            ("rem".to_string(), base_ts + 7200),
+            ("awake".to_string(), base_ts + 10800),
+            ("awake".to_string(), base_ts + 14400),
+        ];
+
+        // Total stage total before official dur is 3600 + 3600 + 3600 = 10800
+        // Official duration is 12000 (1200s difference)
+        let (deep, rem, light, awake, total) = calculate_sleep_durations(&stages, Some(12000));
+
+        assert_eq!(awake, 0, "Trailing wake must not be counted as awake");
+        assert_eq!(deep, 3600);
+        // REM must remain 3600, NOT inflated with the 1200s difference!
+        assert_eq!(rem, 3600, "REM must not absorb unaccumulated duration");
+        // Light should receive the 1200s difference: 3600 + 1200 = 4800
+        assert_eq!(light, 4800, "Light sleep should receive unaccumulated difference");
+        assert_eq!(total, 12000);
+    }
 }

@@ -66,7 +66,7 @@
         const response: any = await invoke('plugin:litert|take_camera_photo');
         if (response && response.path) {
           selectedImageUri = response.path;
-          displayImageUrl = convertFileSrc(response.path);
+          displayImageUrl = response.dataUrl || (convertFileSrc(response.path) + `?t=${Date.now()}`);
           analysisResult = null;
           isAutoLogged = false;
           toast.success('Photo captured!');
@@ -107,7 +107,7 @@
         const response: any = await invoke('plugin:litert|pick_gallery_image');
         if (response && response.path) {
           selectedImageUri = response.path;
-          displayImageUrl = convertFileSrc(response.path);
+          displayImageUrl = response.dataUrl || (convertFileSrc(response.path) + `?t=${Date.now()}`);
           analysisResult = null;
           isAutoLogged = false;
           toast.success('Image selected from gallery!');
@@ -287,7 +287,18 @@
         class="flex-1 rounded-2xl overflow-hidden bg-zinc-950 flex flex-col items-center justify-center border {displayImageUrl ? 'border-zinc-700' : 'border-zinc-800 border-dashed'} relative min-h-[220px]"
       >
         {#if displayImageUrl}
-          <img src={displayImageUrl} alt="Food or Nutrition Label Target" class="w-full h-full object-cover" />
+          <img
+            src={displayImageUrl}
+            alt="Food or Nutrition Label Target"
+            class="w-full h-full object-cover"
+            onerror={() => {
+              if (selectedImageUri && !displayImageUrl?.startsWith('data:')) {
+                setTimeout(() => {
+                  displayImageUrl = convertFileSrc(selectedImageUri!) + `?retry=${Date.now()}`;
+                }, 300);
+              }
+            }}
+          />
           <div class="absolute top-3 right-3 flex items-center gap-1.5">
             <button
               onclick={takePhotoWithCamera}

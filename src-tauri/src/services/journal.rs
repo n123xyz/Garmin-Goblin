@@ -1,3 +1,4 @@
+use chrono::Datelike;
 use rusqlite::{params, Connection, Result as SqlResult};
 use serde::{Deserialize, Serialize};
 
@@ -449,38 +450,17 @@ impl JournalService {
         Ok(count > 0)
     }
 
-    // --- Calendar Month Aggregation ---
-    pub fn get_calendar_month(
+    // --- Calendar Range & Month Aggregation ---
+    pub fn get_calendar_range(
         conn: &Connection,
-        year: i32,
-        month: u32,
-    ) -> SqlResult<CalendarMonthResponse> {
-        let start_date = format!("{:04}-{:02}-01", year, month);
-        let days_in_month = match month {
-            1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
-            4 | 6 | 9 | 11 => 30,
-            2 => {
-                if (year % 4 == 0 && year % 100 != 0) || (year % 400 == 0) {
-                    29
-                } else {
-                    28
-                }
-            }
-            _ => 30,
-        };
-        let end_date = format!("{:04}-{:02}-{:02}", year, month, days_in_month);
-
-        let month_names = [
-            "January", "February", "March", "April", "May", "June",
-            "July", "August", "September", "October", "November", "December",
-        ];
-        let month_name = month_names.get((month - 1) as usize).unwrap_or(&"Month").to_string();
-
+        start_date: &str,
+        end_date: &str,
+    ) -> SqlResult<Vec<CalendarDaySummary>> {
         let today_str: String = conn
             .query_row("SELECT date('now', 'localtime')", [], |r| r.get(0))
             .unwrap_or_else(|_| "2026-08-29".to_string());
 
-        // 1. Fetch biometrics for month
+        // 1. Fetch biometrics for range
         let mut bio_stmt = conn.prepare(
             "SELECT date, sleep_score, steps, resting_hr, hrv_status, hrv_rmssd, stress_level, active_calories 
              FROM garmin_biometrics 
@@ -503,7 +483,7 @@ impl JournalService {
             bio_map.insert(b.0.clone(), b);
         }
 
-        // 2. Fetch all activities for month
+        // 2. Fetch all activities for range
         let mut act_stmt = conn.prepare(
             "SELECT id, activity_type, title, duration_sec, distance_meters, calories, start_time 
              FROM garmin_activities 
@@ -533,33 +513,64 @@ impl JournalService {
             act_map.entry(a.0).or_default().push(a.1);
         }
 
-        // 3. Fetch all food logs for month
-        let all_food_logs = Self::get_food_logs(conn, None, Some(500))?;
+        // 3. Fetch all food logs for range directly in SQL
+        let mut food_stmt = conn.prepare(
+            "SELECT id, date, timestamp, meal_type, description, calories, carbs_g, protein_g, fat_g, fiber_g, sugar_g, sodium_mg, water_ml, notes, image_path, source_type, confidence_score 
+             FROM food_logs 
+             WHERE date >= ?1 AND date <= ?2 
+             ORDER BY timestamp DESC, id DESC",
+        )?;
+        let food_rows = food_stmt.query_map(params![start_date, end_date], |row| {
+            Ok(FoodLog {
+                id: row.get(0)?,
+                date: row.get(1)?,
+                timestamp: row.get(2)?,
+                meal_type: row.get(3)?,
+                description: row.get(4)?,
+                calories: row.get(5)?,
+                carbs_g: row.get(6)?,
+                protein_g: row.get(7)?,
+                fat_g: row.get(8)?,
+                fiber_g: row.get(9)?,
+                sugar_g: row.get(10)?,
+                sodium_mg: row.get(11)?,
+                water_ml: row.get(12)?,
+                notes: row.get(13)?,
+                image_path: row.get(14)?,
+                source_type: row.get(15)?,
+                confidence_score: row.get(16)?,
+            })
+        })?;
         let mut food_map: std::collections::HashMap<String, Vec<FoodLog>> = std::collections::HashMap::new();
-        for f in all_food_logs {
-            if f.date >= start_date && f.date <= end_date {
-                food_map.entry(f.date.clone()).or_default().push(f);
-            }
+        for f in food_rows.flatten() {
+            food_map.entry(f.date.clone()).or_default().push(f);
         }
 
-        // 4. Fetch all emotional logs for month
-        let all_emotions = Self::get_emotional_logs(conn, None, Some(start_date.clone()), Some(end_date.clone()))?;
+        // 4. Fetch all emotional logs for range
+        let all_emotions = Self::get_emotional_logs(conn, None, Some(start_date.to_string()), Some(end_date.to_string()))?;
         let mut emotion_map: std::collections::HashMap<String, Vec<EmotionalLog>> = std::collections::HashMap::new();
         for e in all_emotions {
             emotion_map.entry(e.date.clone()).or_default().push(e);
         }
 
-        // 5. Fetch all calendar events for month
-        let all_events = crate::services::calendar::CalendarService::get_events_for_range(conn, &start_date, &end_date).unwrap_or_default();
+        // 5. Fetch all calendar events for range
+        let all_events = crate::services::calendar::CalendarService::get_events_for_range(conn, start_date, end_date).unwrap_or_default();
         let mut event_map: std::collections::HashMap<String, Vec<crate::services::calendar::CalendarEventItem>> = std::collections::HashMap::new();
         for ev in all_events {
             event_map.entry(ev.date.clone()).or_default().push(ev);
         }
 
-        // 6. Construct each day
-        let mut days = Vec::with_capacity(days_in_month as usize);
-        for day in 1..=days_in_month {
-            let date_str = format!("{:04}-{:02}-{:02}", year, month, day);
+        // 6. Iterate through dates from start_date to end_date
+        let start = chrono::NaiveDate::parse_from_str(start_date, "%Y-%m-%d")
+            .unwrap_or_else(|_| chrono::NaiveDate::from_ymd_opt(2026, 1, 1).unwrap());
+        let end = chrono::NaiveDate::parse_from_str(end_date, "%Y-%m-%d")
+            .unwrap_or(start);
+
+        let mut days = Vec::new();
+        let mut curr = start;
+        while curr <= end {
+            let date_str = curr.format("%Y-%m-%d").to_string();
+            let day_of_month = curr.day();
             let is_today = date_str == today_str;
 
             let (sleep_score, steps, resting_hr, hrv_status, hrv_rmssd, stress_level, active_cal) =
@@ -577,7 +588,7 @@ impl JournalService {
             let total_food_calories: i32 = foods.iter().map(|f| f.calories).sum();
             let total_active_calories: i32 = active_cal + activities.iter().map(|a| a.calories).sum::<i32>();
             let latest_mood = emotions.first().map(|e| e.mood.clone());
-            
+
             let avg_emotional_stress = if !emotions.is_empty() {
                 let sum: i32 = emotions.iter().map(|e| e.stress_level).sum();
                 Some(((sum as f64) / (emotions.len() as f64) * 10.0).round() / 10.0)
@@ -594,7 +605,7 @@ impl JournalService {
 
             days.push(CalendarDaySummary {
                 date: date_str,
-                day_of_month: day,
+                day_of_month,
                 is_current_month: true,
                 is_today,
                 sleep_score,
@@ -615,7 +626,40 @@ impl JournalService {
                 emotions,
                 events,
             });
+
+            curr += chrono::Duration::days(1);
         }
+
+        Ok(days)
+    }
+
+    pub fn get_calendar_month(
+        conn: &Connection,
+        year: i32,
+        month: u32,
+    ) -> SqlResult<CalendarMonthResponse> {
+        let start_date = format!("{:04}-{:02}-01", year, month);
+        let days_in_month = match month {
+            1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+            4 | 6 | 9 | 11 => 30,
+            2 => {
+                if (year % 4 == 0 && year % 100 != 0) || (year % 400 == 0) {
+                    29
+                } else {
+                    28
+                }
+            }
+            _ => 30,
+        };
+        let end_date = format!("{:04}-{:02}-{:02}", year, month, days_in_month);
+
+        let month_names = [
+            "January", "February", "March", "April", "May", "June",
+            "July", "August", "September", "October", "November", "December",
+        ];
+        let month_name = month_names.get((month - 1) as usize).unwrap_or(&"Month").to_string();
+
+        let days = Self::get_calendar_range(conn, &start_date, &end_date)?;
 
         Ok(CalendarMonthResponse {
             year,

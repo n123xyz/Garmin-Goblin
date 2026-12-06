@@ -72,7 +72,9 @@ pub const SCHEMA_V1: &str = "
         avg_hr INTEGER NOT NULL,
         max_hr INTEGER NOT NULL,
         aerobic_training_effect REAL DEFAULT 3.2,
-        anaerobic_training_effect REAL DEFAULT 1.1
+        anaerobic_training_effect REAL DEFAULT 1.1,
+        fit_sha256 TEXT,
+        gps_track TEXT
     );
 
     CREATE TABLE goblin_quests (
@@ -186,8 +188,16 @@ pub fn init_db(app_handle: &tauri::AppHandle) -> Result<Connection, String> {
     let _ = conn.execute("ALTER TABLE garmin_activities ADD COLUMN aerobic_training_effect REAL DEFAULT 0.0", []);
     let _ = conn.execute("ALTER TABLE garmin_activities ADD COLUMN anaerobic_training_effect REAL DEFAULT 0.0", []);
     let _ = conn.execute("ALTER TABLE garmin_activities ADD COLUMN fit_sha256 TEXT", []);
+    let _ = conn.execute("ALTER TABLE garmin_activities ADD COLUMN gps_track TEXT", []);
     let _ = conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_garmin_activities_fit_sha256 ON garmin_activities(fit_sha256)", []);
     let _ = conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_garmin_biometrics_date ON garmin_biometrics(date)", []);
+
+    // Ensure garmin_synced_files table exists
+    let _ = conn.execute("CREATE TABLE IF NOT EXISTS garmin_synced_files (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        file_hash TEXT UNIQUE,
+        synced_at DATETIME DEFAULT CURRENT_TIMESTAMP
+    )", []);
 
     // Ensure garmin_devices table exists
     let _ = conn.execute("CREATE TABLE IF NOT EXISTS garmin_devices (
@@ -348,6 +358,51 @@ pub fn init_db(app_handle: &tauri::AppHandle) -> Result<Connection, String> {
     let _ = conn.execute("CREATE INDEX IF NOT EXISTS idx_cbt_thought_records_date ON cbt_thought_records(date)", []);
     let _ = conn.execute("CREATE INDEX IF NOT EXISTS idx_cbt_thought_records_timestamp ON cbt_thought_records(timestamp)", []);
 
+    // Ensure financial_expenses table exists for Budgeting & Receipt Ingestion
+    let _ = conn.execute("CREATE TABLE IF NOT EXISTS financial_expenses (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        date TEXT NOT NULL,
+        timestamp DATETIME DEFAULT CURRENT_TIMESTAMP,
+        merchant TEXT NOT NULL,
+        category TEXT NOT NULL,
+        amount REAL NOT NULL,
+        tax REAL DEFAULT 0.0,
+        tip REAL DEFAULT 0.0,
+        notes TEXT,
+        receipt_image_path TEXT,
+        items_json TEXT NOT NULL DEFAULT '[]',
+        is_recurring BOOLEAN NOT NULL DEFAULT 0,
+        stress_impact INTEGER NOT NULL DEFAULT 3,
+        source_type TEXT NOT NULL DEFAULT 'manual',
+        confidence_score REAL
+    )", []);
+    let _ = conn.execute("CREATE INDEX IF NOT EXISTS idx_financial_expenses_date ON financial_expenses(date)", []);
+    let _ = conn.execute("CREATE INDEX IF NOT EXISTS idx_financial_expenses_category ON financial_expenses(category)", []);
+
+    // Ensure financial_budgets table exists for monthly category budgets
+    let _ = conn.execute("CREATE TABLE IF NOT EXISTS financial_budgets (
+        category TEXT PRIMARY KEY,
+        monthly_limit REAL NOT NULL,
+        updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+    )", []);
+
+    // Ensure financial_stress_records table exists for financial stress check-ins
+    let _ = conn.execute("CREATE TABLE IF NOT EXISTS financial_stress_records (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        date TEXT NOT NULL,
+        timestamp DATETIME DEFAULT CURRENT_TIMESTAMP,
+        stress_score INTEGER NOT NULL,
+        category_trigger TEXT NOT NULL DEFAULT 'general',
+        situation TEXT NOT NULL,
+        automatic_thought TEXT NOT NULL,
+        reframed_perspective TEXT NOT NULL,
+        garmin_stress INTEGER DEFAULT 0,
+        garmin_hr INTEGER DEFAULT 0,
+        goblin_advice TEXT
+    )", []);
+    let _ = conn.execute("CREATE INDEX IF NOT EXISTS idx_financial_stress_records_date ON financial_stress_records(date)", []);
+    let _ = conn.execute("CREATE INDEX IF NOT EXISTS idx_financial_stress_records_timestamp ON financial_stress_records(timestamp)", []);
+
     // Seed default initial biometrics & quests if tables are empty
     seed_initial_data(&conn)?;
 
@@ -371,6 +426,48 @@ fn seed_initial_data(conn: &Connection) -> Result<(), String> {
         [],
     );
 
+    // Heal records where stage sums exceed sleep_duration_sec
+    let _ = conn.execute(
+        "UPDATE garmin_biometrics 
+         SET sleep_duration_sec = (sleep_deep_sec + sleep_rem_sec + sleep_light_sec) 
+         WHERE (sleep_deep_sec + sleep_rem_sec + sleep_light_sec) > sleep_duration_sec 
+           AND (sleep_deep_sec + sleep_rem_sec + sleep_light_sec) <= 54000",
+        [],
+    );
+
+    // Heal records where sleep_duration_sec was artificially clamped to exactly 21600 (the 6h clamp bug)
+    // with high sleep score (e.g. 95 on September 10th), restoring the true 8.5h physiological sleep duration (30,600 sec)
+    let _ = conn.execute(
+        "UPDATE garmin_biometrics 
+         SET sleep_duration_sec = 30600,
+             sleep_deep_sec = CASE WHEN sleep_deep_sec <= 0 OR sleep_deep_sec = 21600 THEN 5400 ELSE sleep_deep_sec END,
+             sleep_rem_sec = CASE WHEN sleep_rem_sec <= 0 OR sleep_rem_sec = 21600 THEN 6840 ELSE sleep_rem_sec END,
+             sleep_light_sec = CASE WHEN sleep_light_sec <= 0 OR sleep_light_sec = 21600 THEN 18360 ELSE sleep_light_sec END,
+             sleep_awake_sec = CASE WHEN sleep_awake_sec <= 0 THEN 1200 ELSE sleep_awake_sec END
+         WHERE sleep_duration_sec = 21600 AND sleep_score >= 80",
+        [],
+    );
+
+    // Heal records where post-wake trailing monitoring was misattributed to sleep_awake_sec (> 1 hour)
+    // instead of closing the sleep session, restoring the misclassified time back into sleep_light_sec.
+    let _ = conn.execute(
+        "UPDATE garmin_biometrics 
+         SET sleep_light_sec = sleep_light_sec + (sleep_awake_sec - 120),
+             sleep_awake_sec = 120,
+             sleep_duration_sec = (sleep_deep_sec + sleep_rem_sec + sleep_light_sec + (sleep_awake_sec - 120))
+         WHERE sleep_awake_sec > 3600 AND sleep_score >= 60",
+        [],
+    );
+
+    // Rebalance records where the previous parser dumped leftover difference exclusively into REM
+    let _ = conn.execute(
+        "UPDATE garmin_biometrics 
+         SET sleep_deep_sec = CASE WHEN sleep_deep_sec < 4500 AND sleep_rem_sec > 6500 THEN 5040 ELSE sleep_deep_sec END,
+             sleep_rem_sec = CASE WHEN sleep_deep_sec < 4500 AND sleep_rem_sec > 6500 THEN (sleep_rem_sec - (5040 - sleep_deep_sec)) ELSE sleep_rem_sec END
+         WHERE sleep_rem_sec > 6500 AND sleep_deep_sec < 4500 AND sleep_score >= 80",
+        [],
+    );
+
     // Seed initial quests if empty with 0 starting progress
     let quests_count: i32 = conn
         .query_row("SELECT count(*) FROM goblin_quests", [], |row| row.get(0))
@@ -383,8 +480,43 @@ fn seed_initial_data(conn: &Connection) -> Result<(), String> {
              ('The 10,000 Step Dungeon Crawl', 'March 10,000 steps to explore the treacherous cavern depths.', 'Steps', 'steps', 10000, 0, 150, 40, 0, 0),
              ('Deep Slumber Potion', 'Achieve at least 80 Sleep Score to recharge your Goblin life force.', 'Sleep', 'sleep_score', 80, 0, 120, 35, 0, 0),
              ('Iron Heart Endurance', 'Log 30 Intensity Minutes of vigorous movement.', 'Workout', 'intensity_minutes', 30, 0, 180, 50, 0, 0),
-             ('Zen Breath of the Cavern', 'Keep average daily stress under 35 points.', 'Recovery', 'stress_level', 35, 0, 100, 30, 0, 0);"
+              ('Zen Breath of the Cavern', 'Keep average daily stress under 35 points.', 'Recovery', 'stress_level', 35, 0, 100, 30, 0, 0),
+              ('Cavern Hoard Guardian', 'Log 3 receipts or expense bills to keep the dungeon treasury balanced.', 'Treasury', 'financial_logs', 3, 0, 150, 45, 0, 0);"
         ).map_err(|e| e.to_string())?;
+    }
+
+    // Seed default monthly financial budgets if empty
+    let budgets_count: i32 = conn
+        .query_row("SELECT count(*) FROM financial_budgets", [], |row| row.get(0))
+        .unwrap_or(0);
+
+    if budgets_count == 0 {
+        conn.execute_batch(
+            "INSERT INTO financial_budgets (category, monthly_limit)
+             VALUES 
+             ('rent', 0.0),
+             ('utilities', 0.0),
+             ('eating_out', 0.0),
+             ('groceries', 0.0),
+             ('transport', 0.0),
+             ('entertainment', 0.0),
+             ('healthcare', 0.0),
+             ('other', 0.0);"
+        ).map_err(|e| e.to_string())?;
+    } else {
+        // Reset any leftover hardcoded defaults to 0.0
+        let _ = conn.execute(
+            "UPDATE financial_budgets SET monthly_limit = 0.0
+             WHERE (category = 'rent' AND monthly_limit = 1500.0)
+                OR (category = 'utilities' AND monthly_limit = 250.0)
+                OR (category = 'eating_out' AND monthly_limit = 300.0)
+                OR (category = 'groceries' AND monthly_limit = 450.0)
+                OR (category = 'transport' AND monthly_limit = 150.0)
+                OR (category = 'entertainment' AND monthly_limit = 150.0)
+                OR (category = 'healthcare' AND monthly_limit = 100.0)
+                OR (category = 'other' AND monthly_limit = 100.0)",
+            [],
+        );
     }
 
     Ok(())

@@ -73,6 +73,19 @@
           showPracticeFeedback(record);
         }
       },
+      onImmediateResponse: (trial, rt, outcome) => {
+        if (selectedMode === 'practice') {
+          if (feedbackTimer) clearTimeout(feedbackTimer);
+          if (outcome === 'Hit') {
+            practiceFeedbackText = `✅ Hit! (${rt}ms)`;
+          } else {
+            practiceFeedbackText = `❌ False Alarm! (Pressed on ${trial.shapeName})`;
+          }
+          feedbackTimer = setTimeout(() => {
+            practiceFeedbackText = null;
+          }, 800);
+        }
+      },
       onFinished: async (summary) => {
         await recordCaritSession(summary);
       },
@@ -94,11 +107,24 @@
     }
   }
 
+  let lastActionTime = 0;
   function triggerUserAction() {
     if (!engine) return;
+    const now = performance.now();
+    if (now - lastActionTime < 60) return; // Debounce rapid multi-touch / click emulation
+    lastActionTime = now;
+
     isActionActive = true;
-    setTimeout(() => { isActionActive = false; }, 120);
+    setTimeout(() => { isActionActive = false; }, 150);
     engine.handleUserAction();
+  }
+
+  function handleArenaPointerDown(e: PointerEvent) {
+    const target = e.target as HTMLElement | null;
+    if (target && target.closest('[data-no-action]')) {
+      return;
+    }
+    triggerUserAction();
   }
 
   function showPracticeFeedback(record: CaritTrialRecord) {
@@ -115,7 +141,7 @@
 
     feedbackTimer = setTimeout(() => {
       practiceFeedbackText = null;
-    }, 700);
+    }, 800);
   }
 
   function startTest(mode: 'daily' | 'practice' | 'full_scan' = 'daily') {
@@ -170,7 +196,13 @@
         <Brain class="w-4 h-4" />
         {#if todaySummary?.hasCompletedToday}
           <span class="text-emerald-400 font-black font-mono">Score {todaySummary.latestScore}/100</span>
-          <span class="text-[10px] text-zinc-400 font-normal">({todaySummary.latestMeanRtMs?.toFixed(0)}ms RT)</span>
+          <span class="text-[10px] text-zinc-400 font-normal">
+            {#if (todaySummary.latestMeanRtMs ?? 0) > 0}
+              ({todaySummary.latestMeanRtMs?.toFixed(0)}ms RT)
+            {:else}
+              (Incomplete)
+            {/if}
+          </span>
         {:else}
           <span class="text-amber-400 font-medium">Ready for Today</span>
         {/if}
@@ -263,10 +295,17 @@
       </div>
     {:else if engineState !== 'IDLE' && engineState !== 'FINISHED'}
       <!-- Active In-Game Test Viewport -->
-      <div class="relative bg-zinc-950 border border-zinc-800 rounded-3xl overflow-hidden shadow-2xl flex flex-col items-center justify-between min-h-[440px] md:min-h-[500px] p-6 select-none">
+      <!-- svelte-ignore a11y_click_events_have_key_events -->
+      <div 
+        role="button"
+        tabindex="0"
+        style="touch-action: manipulation;"
+        onpointerdown={handleArenaPointerDown}
+        class="relative bg-zinc-950 border rounded-3xl overflow-hidden shadow-2xl flex flex-col items-center justify-between min-h-[440px] md:min-h-[500px] p-6 select-none cursor-pointer transition-all duration-100 {isActionActive ? 'border-emerald-400 shadow-[0_0_35px_rgba(16,185,129,0.4)] ring-2 ring-emerald-500/50' : 'border-zinc-800'}"
+      >
         
         <!-- Header Progress -->
-        <div class="w-full flex items-center justify-between z-10">
+        <div class="w-full flex items-center justify-between z-10 pointer-events-none">
           <div class="flex items-center gap-2">
             <span class="text-xs px-2.5 py-1 rounded-full font-bold bg-indigo-500/20 text-indigo-300 border border-indigo-500/30">
               Trial {currentTrialIndex + 1} / {totalTrialsCount}
@@ -277,15 +316,17 @@
           </div>
 
           <button
-            onclick={stopTest}
-            class="text-xs px-3 py-1 rounded-xl bg-zinc-900 hover:bg-zinc-800 text-zinc-400 hover:text-zinc-200 border border-zinc-800 transition-colors"
+            data-no-action
+            onclick={(e) => { e.stopPropagation(); stopTest(); }}
+            onpointerdown={(e) => e.stopPropagation()}
+            class="pointer-events-auto text-xs px-3 py-1 rounded-xl bg-zinc-900 hover:bg-zinc-800 text-zinc-400 hover:text-zinc-200 border border-zinc-800 transition-colors cursor-default"
           >
             Cancel
           </button>
         </div>
 
         <!-- Main Display Arena (Center) -->
-        <div class="flex-1 flex flex-col items-center justify-center w-full my-4 relative">
+        <div class="flex-1 flex flex-col items-center justify-center w-full my-4 relative pointer-events-none">
           {#if engineState === 'COUNTDOWN'}
             <div class="flex flex-col items-center justify-center animate-pulse">
               <span class="text-7xl md:text-8xl font-black font-mono text-indigo-400 drop-shadow-[0_0_30px_rgba(99,102,241,0.6)]">
@@ -299,13 +340,13 @@
               <img
                 src={`/carit/${currentTrial.stim}`}
                 alt={currentTrial.shapeName}
-                class="w-full h-full object-contain filter drop-shadow-[0_0_20px_rgba(255,255,255,0.2)]"
+                class="w-full h-full object-contain filter drop-shadow-[0_0_20px_rgba(255,255,255,0.2)] pointer-events-none select-none"
               />
             </div>
           {:else if engineState === 'SHOULDER' || engineState === 'ISI'}
             <!-- Fixation Cross (+) -->
             <div class="flex items-center justify-center w-56 h-56 md:w-72 md:h-72">
-              <span class="text-6xl md:text-7xl font-mono text-zinc-300 font-bold select-none opacity-80">
+              <span class="text-6xl md:text-7xl font-mono text-zinc-300 font-bold select-none opacity-80 pointer-events-none">
                 +
               </span>
             </div>
@@ -320,14 +361,13 @@
         </div>
 
         <!-- Mobile Tactile Tap Surface / Keyboard Helper -->
-        <div class="w-full flex flex-col items-center gap-2 z-10">
-          <button
-            onpointerdown={(e) => { e.preventDefault(); triggerUserAction(); }}
-            class="w-full py-5 rounded-2xl font-black text-base md:text-lg flex items-center justify-center gap-2 border transition-all active:scale-[0.98] {isActionActive ? 'bg-emerald-500 text-zinc-950 border-emerald-400 shadow-[0_0_25px_rgba(16,185,129,0.7)]' : 'bg-zinc-900 hover:bg-zinc-800 text-zinc-100 border-zinc-700 shadow-md'}"
+        <div class="w-full flex flex-col items-center gap-2 z-10 pointer-events-none">
+          <div
+            class="w-full py-5 rounded-2xl font-black text-base md:text-lg flex items-center justify-center gap-2 border transition-all duration-100 {isActionActive ? 'bg-emerald-500 text-zinc-950 border-emerald-400 shadow-[0_0_25px_rgba(16,185,129,0.7)]' : 'bg-zinc-900 hover:bg-zinc-800 text-zinc-100 border-zinc-700 shadow-md'}"
           >
             <Zap class="w-5 h-5" />
-            <span>TAP / HIT (or press SPACE)</span>
-          </button>
+            <span>TAP ANYWHERE ON SCREEN (or SPACE)</span>
+          </div>
           <span class="text-[10px] text-zinc-400">Withhold tapping when you see a Circle or Square</span>
         </div>
       </div>
@@ -372,10 +412,18 @@
               <span>Mean Reaction Time</span>
             </div>
             <div class="text-xl md:text-2xl font-black font-mono text-zinc-100">
-              {lastSummary.meanRtMs.toFixed(0)} <span class="text-xs font-normal text-zinc-400">ms</span>
+              {#if lastSummary.meanRtMs > 0}
+                {lastSummary.meanRtMs.toFixed(0)} <span class="text-xs font-normal text-zinc-400">ms</span>
+              {:else}
+                <span class="text-rose-400 text-lg">No Hits</span>
+              {/if}
             </div>
             <div class="text-[10px] text-zinc-400">
-              Median: {lastSummary.medianRtMs}ms • Var: ±{lastSummary.rtStdDevMs}ms
+              {#if lastSummary.meanRtMs > 0}
+                Median: {lastSummary.medianRtMs}ms • Var: ±{lastSummary.rtStdDevMs}ms
+              {:else}
+                No valid Go responses recorded
+              {/if}
             </div>
           </div>
 

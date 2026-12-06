@@ -461,4 +461,147 @@ impl LlmProvider for LiteRtAdapter {
             &history_bio,
         ))
     }
+
+    async fn generate_receipt_analysis(
+        &self,
+        image_uri: Option<String>,
+        user_notes: Option<String>,
+        audio_base64: Option<String>,
+    ) -> Result<crate::services::finance::ReceiptAnalysisResponse, String> {
+        self.ensure_initialized().await?;
+
+        if let Ok(mut last_hist_guard) = self.last_history.lock() {
+            *last_hist_guard = None;
+        }
+
+        let has_image = image_uri.as_ref().map(|u| !u.trim().is_empty()).unwrap_or(false);
+        let has_audio = audio_base64.as_ref().map(|u| !u.trim().is_empty()).unwrap_or(false);
+        let base_prompt = super::build_receipt_ocr_prompt(user_notes.as_deref(), has_image, has_audio);
+
+        let prompt_text = if has_image {
+            format!("<image>\n{}", base_prompt)
+        } else {
+            base_prompt
+        };
+
+        let system_instruction = "You are an expert on-device receipt, utility bill, and invoice OCR financial extraction model.".to_string();
+
+        let max_attempts = 3;
+        let mut attempts = 0;
+
+        while attempts < max_attempts {
+            let payload = tauri_plugin_litert::GenerateChatRequest {
+                prompt: prompt_text.clone(),
+                reset: true,
+                audio_base64: audio_base64.clone(),
+                image_uri: if has_image { image_uri.clone() } else { None },
+                system_instruction: Some(system_instruction.clone()),
+            };
+
+            let response = match self.app_handle.litert().generate_chat(payload) {
+                Ok(res) => res.response,
+                Err(e) => {
+                    attempts += 1;
+                    eprintln!("[LiteRtAdapter] Receipt native error on attempt {}: {}", attempts, e);
+                    if attempts >= max_attempts {
+                        return Err(format!("Android receipt inference error: {}", e));
+                    }
+                    continue;
+                }
+            };
+
+            let json_content = if let (Some(start), Some(end)) = (response.find('{'), response.rfind('}')) {
+                &response[start..=end]
+            } else {
+                &response
+            };
+
+            match serde_json::from_str::<crate::services::finance::ReceiptAnalysisResponse>(json_content) {
+                Ok(parsed) => return Ok(parsed),
+                Err(e) => {
+                    attempts += 1;
+                    eprintln!(
+                        "[LiteRtAdapter] JSON Parse error on attempt {}: {}. Raw output: {}",
+                        attempts, e, response
+                    );
+                    if attempts >= max_attempts {
+                        return Err(format!("Could not extract receipt data from model response: {}. Output: {}", e, response));
+                    }
+                }
+            }
+        }
+
+        Err("Failed to generate receipt analysis after multiple attempts.".to_string())
+    }
+
+    async fn generate_financial_stress_reframe(
+        &self,
+        situation: String,
+        automatic_thought: String,
+        category: String,
+        biometrics: GarminBiometrics,
+        history_bio: Vec<GarminBiometrics>,
+    ) -> Result<crate::services::finance::FinancialReframeResult, String> {
+        let prompt = super::build_financial_reframe_prompt(
+            &situation,
+            &automatic_thought,
+            &category,
+            &biometrics,
+            &history_bio,
+        );
+
+        if self.ensure_initialized().await.is_ok() {
+            if let Ok(parsed) = self.execute_json_generation::<serde_json::Value>(prompt, "Financial Reframe") {
+                if let (Some(reframe), Some(advice)) = (
+                    parsed.get("reframed_thought").and_then(|v| v.as_str()),
+                    parsed.get("goblin_advice").and_then(|v| v.as_str()),
+                ) {
+                    let steps = parsed
+                        .get("actionable_budget_steps")
+                        .and_then(|v| v.as_array())
+                        .map(|arr| {
+                            arr.iter()
+                                .filter_map(|s| s.as_str().map(|str_val| str_val.to_string()))
+                                .collect::<Vec<_>>()
+                        })
+                        .unwrap_or_else(|| {
+                            vec![
+                                "Check your monthly category budget progress".to_string(),
+                                "Log any pending expenses to keep the ledger accurate".to_string(),
+                            ]
+                        });
+
+                    let somatic = parsed
+                        .get("somatic_calming_tip")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("Take 3 deep physiological sighs: double inhale through the nose, long release through the mouth.");
+
+                    return Ok(crate::services::finance::FinancialReframeResult {
+                        reframed_thought: reframe.to_string(),
+                        actionable_budget_steps: steps,
+                        goblin_advice: advice.to_string(),
+                        somatic_calming_tip: somatic.to_string(),
+                    });
+                }
+            }
+        }
+
+        // Deterministic fallback
+        Ok(crate::services::finance::FinancialReframeResult {
+            reframed_thought: format!(
+                "An unexpected expense or budget challenge in '{}' does not mean your financial security is ruined. It is a single data point in an ongoing budget that can be adjusted.",
+                category
+            ),
+            actionable_budget_steps: vec![
+                format!("Review remaining safe-to-spend allowance for {}", category),
+                "Pause non-essential impulse purchases for the next 48 hours".to_string(),
+                "Focus on small daily wins to rebuild momentum".to_string(),
+            ],
+            goblin_advice: format!(
+                "Hark! The cavern treasury has weathered worse storms than this! Your Garmin stress is currently {}/100. Lower your shoulders, take a deep breath, and let's count our gold with a level head.",
+                biometrics.stress_level
+            ),
+            somatic_calming_tip: "Drop your shoulders away from your ears, unclench your jaw, and take 3 slow diaphragmatic breaths.".to_string(),
+        })
+    }
 }

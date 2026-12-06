@@ -78,6 +78,7 @@ pub struct CloseModelResponse {
 pub struct PickGalleryImageResponse {
   pub path: String,
   pub uri: Option<String>,
+  pub data_url: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, Deserialize, Serialize)]
@@ -85,6 +86,7 @@ pub struct PickGalleryImageResponse {
 pub struct TakeCameraPhotoResponse {
   pub path: String,
   pub uri: Option<String>,
+  pub data_url: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, Deserialize, Serialize)]

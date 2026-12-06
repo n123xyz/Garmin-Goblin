@@ -39,11 +39,11 @@ impl<R: Runtime> Litert<R> {
   }
 
   pub fn pick_gallery_image(&self) -> crate::Result<PickGalleryImageResponse> {
-    Ok(PickGalleryImageResponse { path: String::new(), uri: None })
+    Ok(PickGalleryImageResponse { path: String::new(), uri: None, data_url: None })
   }
 
   pub fn take_camera_photo(&self) -> crate::Result<TakeCameraPhotoResponse> {
-    Ok(TakeCameraPhotoResponse { path: String::new(), uri: None })
+    Ok(TakeCameraPhotoResponse { path: String::new(), uri: None, data_url: None })
   }
 
   pub fn scan_ble_devices(&self) -> crate::Result<ScanBleDevicesResponse> {

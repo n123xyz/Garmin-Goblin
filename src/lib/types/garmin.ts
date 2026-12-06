@@ -38,6 +38,7 @@ export interface GarminActivity {
   max_hr: number;
   aerobic_training_effect: number;
   anaerobic_training_effect: number;
+  has_gps?: boolean;
   category?: 'Workout' | 'Sleep' | 'Breathwork' | 'Rest' | 'DailyMovement';
   gps_coordinates?: [number, number][];
   temp_c?: number;
@@ -51,20 +52,6 @@ export interface GarminActivity {
   stress_avg?: number;
 }
 
-export interface AirQualityData {
-  aqi: number;
-  category: 'Good' | 'Moderate' | 'Unhealthy for Sensitive' | 'Unhealthy' | 'Hazardous';
-  pm2_5: number;
-  pm10: number;
-  o3: number;
-  no2: number;
-  temp_c: number;
-  humidity_percent: number;
-  heat_index_c: number;
-  location: string;
-  environmental_strain_score: number; // 0 to 100
-  goblin_weather_comment: string;
-}
 
 export interface GpsRouteTrack {
   id: string;
@@ -173,8 +160,6 @@ export interface GarminOffloadSummary {
   xp_earned: number;
   gold_earned: number;
   biometrics_updated: boolean;
-  weather_streamed: boolean;
-  weather_condition: string;
   last_sync_timestamp: string;
   status_message: string;
 }

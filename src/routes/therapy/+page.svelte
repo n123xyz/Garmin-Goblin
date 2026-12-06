@@ -19,7 +19,7 @@
   import { biometricsState, loadLatestBiometrics, loadBiometricsHistory } from '$lib/state/biometrics.svelte';
   import { goblinState, loadGoblinProfile } from '$lib/state/goblin.svelte';
   import { COGNITIVE_DISTORTIONS, SOMATIC_EXERCISES } from '$lib/data/therapy';
-  import { speakGuidance, playZenChime, stopSpeech } from '$lib/services/tts';
+  import { speakGuidance, playZenChime, stopSpeech, isTTSSpeaking } from '$lib/services/tts';
   import { settingsState } from '$lib/state/settings.svelte';
   import toast from 'svelte-french-toast';
   import type { SomaticExercise } from '$lib/types/therapy';
@@ -99,8 +99,9 @@
     const validHrv = historyBio.map(h => h.hrv_rmssd).filter(h => h > 0);
     const avgHrv = validHrv.length > 0 ? Math.round(validHrv.reduce((a, b) => a + b, 0) / validHrv.length) : (bio?.hrv_rmssd ?? 42);
 
-    const firstDate = historyBio[0]?.date;
-    const lastDate = historyBio[historyBio.length - 1]?.date;
+    const dates = historyBio.map(h => h.date).filter(Boolean).sort();
+    const firstDate = dates[0] || 'Unknown';
+    const lastDate = dates[dates.length - 1] || 'Unknown';
     const dateRange = firstDate === lastDate ? firstDate : `${firstDate} → ${lastDate}`;
 
     return {
@@ -283,9 +284,12 @@
     if (somaticTimerInterval) clearInterval(somaticTimerInterval);
     somaticTimerInterval = setInterval(() => {
       if (!isSomaticPaused) {
-        if (somaticStepTimeLeft > 0) {
+        if (somaticStepTimeLeft > 1) {
           somaticStepTimeLeft -= 1;
         } else {
+          if (isTTSSpeaking()) {
+            return;
+          }
           // Advance step
           if (somaticStepIndex < currentSomatic.steps.length - 1) {
             somaticStepIndex += 1;
@@ -300,6 +304,11 @@
             if (currentSomatic.id === 'physiological-sigh') {
               somaticStepIndex = 0;
               somaticStepTimeLeft = currentSomatic.steps[0].durationSec;
+              if (voiceTtsEnabled) {
+                speakGuidance(currentSomatic.steps[0].cue, {
+                  voiceStyle: settingsState.tts_voice_style || 'voice_styles/F1.json',
+                });
+              }
             } else {
               stopSomaticExercise();
               toast.success('Somatic exercise completed. Notice your body resting.');

@@ -1,6 +1,7 @@
 pub mod calendar;
 pub mod carit;
 pub mod facename;
+pub mod finance;
 pub mod fit_parser;
 pub mod garmin;
 pub mod garmin_ble;

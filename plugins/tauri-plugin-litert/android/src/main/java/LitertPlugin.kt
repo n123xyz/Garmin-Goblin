@@ -23,6 +23,11 @@ import java.net.URL
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.BroadcastReceiver
+import android.content.ClipData
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Matrix
+import kotlinx.coroutines.delay
 import android.net.Uri
 import android.content.Context
 import android.content.pm.PackageManager
@@ -167,28 +172,40 @@ class LitertPlugin(private val activity: Activity): Plugin(activity) {
             if (result.resultCode == Activity.RESULT_OK && result.data != null && result.data!!.data != null) {
                 val uri: Uri = result.data!!.data!!
                 
-                try {
-                    val fileName = "vision_target_${System.currentTimeMillis()}.jpg"
-                    val cacheFile = File(activity.cacheDir, fileName)
-                    
-                    activity.contentResolver.openInputStream(uri)?.use { input ->
-                        FileOutputStream(cacheFile).use { output ->
-                            input.copyTo(output)
+                scope.launch(Dispatchers.IO) {
+                    try {
+                        val fileName = "vision_target_${System.currentTimeMillis()}.jpg"
+                        val cacheFile = File(activity.cacheDir, fileName)
+                        
+                        activity.contentResolver.openInputStream(uri)?.use { input ->
+                            FileOutputStream(cacheFile).use { output ->
+                                input.copyTo(output)
+                            }
+                        }
+
+                        val dataUrl = generatePreviewDataUrl(cacheFile.absolutePath)
+                        
+                        withContext(Dispatchers.Main) {
+                            val ret = JSObject()
+                            ret.put("path", cacheFile.absolutePath)
+                            ret.put("uri", uri.toString())
+                            if (dataUrl != null) {
+                                ret.put("dataUrl", dataUrl)
+                            }
+                            pendingImageInvoke?.resolve(ret)
+                            pendingImageInvoke = null
+                        }
+                    } catch (e: Exception) {
+                        withContext(Dispatchers.Main) {
+                            pendingImageInvoke?.reject("Failed to process image: ${e.message}")
+                            pendingImageInvoke = null
                         }
                     }
-                    
-                    val ret = JSObject()
-                    ret.put("path", cacheFile.absolutePath)
-                    ret.put("uri", uri.toString())
-                    pendingImageInvoke?.resolve(ret)
-                    
-                } catch (e: Exception) {
-                    pendingImageInvoke?.reject("Failed to process image: ${e.message}")
                 }
             } else {
                 pendingImageInvoke?.reject("Image selection cancelled by user")
+                pendingImageInvoke = null
             }
-            pendingImageInvoke = null
         }
 
     private var pendingCameraInvoke: Invoke? = null
@@ -244,21 +261,118 @@ class LitertPlugin(private val activity: Activity): Plugin(activity) {
             ActivityResultContracts.StartActivityForResult()
         ) { result ->
             if (result.resultCode == Activity.RESULT_OK && currentPhotoPath != null) {
-                try {
-                    val ret = JSObject()
-                    ret.put("path", currentPhotoPath)
-                    if (currentPhotoUri != null) {
-                        ret.put("uri", currentPhotoUri.toString())
+                scope.launch(Dispatchers.IO) {
+                    try {
+                        val photoFile = File(currentPhotoPath!!)
+                        var attempts = 0
+                        // Wait for camera app to finish writing and flushing the photo (up to 2.5s)
+                        while ((!photoFile.exists() || photoFile.length() == 0L) && attempts < 25) {
+                            delay(100)
+                            attempts++
+                        }
+
+                        // Fallback to data extra or uri if photoFile is still empty
+                        if (!photoFile.exists() || photoFile.length() == 0L) {
+                            val bitmap = result.data?.extras?.get("data") as? Bitmap
+                            if (bitmap != null) {
+                                FileOutputStream(photoFile).use { out ->
+                                    bitmap.compress(Bitmap.CompressFormat.JPEG, 90, out)
+                                }
+                            } else {
+                                val dataUri = result.data?.data
+                                if (dataUri != null) {
+                                    activity.contentResolver.openInputStream(dataUri)?.use { input ->
+                                        FileOutputStream(photoFile).use { out ->
+                                            input.copyTo(out)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        if (!photoFile.exists() || photoFile.length() == 0L) {
+                            withContext(Dispatchers.Main) {
+                                pendingCameraInvoke?.reject("Camera capture failed: photo file is empty or not saved")
+                                pendingCameraInvoke = null
+                            }
+                            return@launch
+                        }
+
+                        // Generate preview dataUrl with orientation correction
+                        val dataUrl = generatePreviewDataUrl(photoFile.absolutePath)
+
+                        withContext(Dispatchers.Main) {
+                            val ret = JSObject()
+                            ret.put("path", photoFile.absolutePath)
+                            if (currentPhotoUri != null) {
+                                ret.put("uri", currentPhotoUri.toString())
+                            }
+                            if (dataUrl != null) {
+                                ret.put("dataUrl", dataUrl)
+                            }
+                            pendingCameraInvoke?.resolve(ret)
+                            pendingCameraInvoke = null
+                        }
+                    } catch (e: Exception) {
+                        Log.e("LitertPlugin", "Failed to process captured camera photo", e)
+                        withContext(Dispatchers.Main) {
+                            pendingCameraInvoke?.reject("Failed to process captured photo: ${e.message}")
+                            pendingCameraInvoke = null
+                        }
                     }
-                    pendingCameraInvoke?.resolve(ret)
-                } catch (e: Exception) {
-                    pendingCameraInvoke?.reject("Failed to process captured photo: ${e.message}")
                 }
             } else {
                 pendingCameraInvoke?.reject("Camera capture cancelled by user")
+                pendingCameraInvoke = null
             }
-            pendingCameraInvoke = null
         }
+
+    private fun generatePreviewDataUrl(filePath: String): String? {
+        return try {
+            val boundsOptions = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeFile(filePath, boundsOptions)
+            if (boundsOptions.outWidth <= 0 || boundsOptions.outHeight <= 0) return null
+
+            var sampleSize = 1
+            val maxDim = 1280
+            while (boundsOptions.outWidth / sampleSize > maxDim || boundsOptions.outHeight / sampleSize > maxDim) {
+                sampleSize *= 2
+            }
+
+            val decodeOptions = BitmapFactory.Options().apply { inSampleSize = sampleSize }
+            val rawBitmap = BitmapFactory.decodeFile(filePath, decodeOptions) ?: return null
+
+            var orientation = android.media.ExifInterface.ORIENTATION_NORMAL
+            try {
+                val exif = android.media.ExifInterface(filePath)
+                orientation = exif.getAttributeInt(
+                    android.media.ExifInterface.TAG_ORIENTATION,
+                    android.media.ExifInterface.ORIENTATION_NORMAL
+                )
+            } catch (ignored: Exception) {}
+
+            val matrix = Matrix()
+            when (orientation) {
+                android.media.ExifInterface.ORIENTATION_ROTATE_90 -> matrix.postRotate(90f)
+                android.media.ExifInterface.ORIENTATION_ROTATE_180 -> matrix.postRotate(180f)
+                android.media.ExifInterface.ORIENTATION_ROTATE_270 -> matrix.postRotate(270f)
+            }
+
+            val orientedBitmap = if (orientation != android.media.ExifInterface.ORIENTATION_NORMAL && orientation != android.media.ExifInterface.ORIENTATION_UNDEFINED) {
+                Bitmap.createBitmap(rawBitmap, 0, 0, rawBitmap.width, rawBitmap.height, matrix, true)
+            } else {
+                rawBitmap
+            }
+
+            val baos = ByteArrayOutputStream()
+            orientedBitmap.compress(Bitmap.CompressFormat.JPEG, 85, baos)
+            val b64 = Base64.encodeToString(baos.toByteArray(), Base64.NO_WRAP)
+            "data:image/jpeg;base64,$b64"
+        } catch (e: Exception) {
+            Log.w("LitertPlugin", "Failed to generate preview dataUrl: ${e.message}")
+            null
+        }
+    }
 
     private fun downloadModelWithRedirects(urlStr: String, destFile: File) {
         var currentUrl = URL(urlStr)
@@ -727,7 +841,21 @@ class LitertPlugin(private val activity: Activity): Plugin(activity) {
 
             val intent = Intent(android.provider.MediaStore.ACTION_IMAGE_CAPTURE).apply {
                 putExtra(android.provider.MediaStore.EXTRA_OUTPUT, photoUri)
+                clipData = ClipData.newRawUri("", photoUri)
                 addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION or Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+
+            val resInfoList = activity.packageManager.queryIntentActivities(
+                intent,
+                PackageManager.MATCH_DEFAULT_ONLY
+            )
+            for (resolveInfo in resInfoList) {
+                val packageName = resolveInfo.activityInfo.packageName
+                activity.grantUriPermission(
+                    packageName,
+                    photoUri,
+                    Intent.FLAG_GRANT_WRITE_URI_PERMISSION or Intent.FLAG_GRANT_READ_URI_PERMISSION
+                )
             }
 
             cameraLauncher.launch(intent)

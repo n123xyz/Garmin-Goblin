@@ -44,6 +44,22 @@ pub struct GarminActivity {
     pub max_hr: i32,
     pub aerobic_training_effect: f64,
     pub anaerobic_training_effect: f64,
+    #[serde(default)]
+    pub has_gps: bool,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone)]
+pub struct GpsRouteTrack {
+    pub id: String,
+    pub name: String,
+    pub activity_type: String,
+    pub date: String,
+    pub distance_km: f64,
+    pub duration_min: f64,
+    pub elevation_gain_m: f64,
+    pub avg_pace_min_km: String,
+    pub avg_hr: i32,
+    pub coordinates: Vec<[f64; 2]>,
 }
 
 pub fn get_latest_biometrics(db: Arc<Mutex<Connection>>) -> Result<GarminBiometrics, String> {
@@ -188,7 +204,6 @@ pub fn get_biometrics_history(
     for r in rows {
         result.push(r.map_err(|e| e.to_string())?);
     }
-    result.reverse();
     Ok(result)
 }
 
@@ -259,7 +274,8 @@ pub fn get_activities(
     let mut stmt = conn
         .prepare(
             "SELECT id, activity_type, title, start_time, duration_sec, distance_meters,
-                    calories, avg_hr, max_hr, aerobic_training_effect, anaerobic_training_effect
+                    calories, avg_hr, max_hr, aerobic_training_effect, anaerobic_training_effect,
+                    (gps_track IS NOT NULL AND gps_track != '' AND gps_track != '[]') AS has_gps
              FROM garmin_activities
              ORDER BY id DESC LIMIT ?1",
         )
@@ -279,6 +295,7 @@ pub fn get_activities(
                 max_hr: row.get(8)?,
                 aerobic_training_effect: row.get(9)?,
                 anaerobic_training_effect: row.get(10)?,
+                has_gps: row.get(11)?,
             })
         })
         .map_err(|e| e.to_string())?;
@@ -286,6 +303,74 @@ pub fn get_activities(
     let mut list = Vec::new();
     for r in rows {
         list.push(r.map_err(|e| e.to_string())?);
+    }
+    Ok(list)
+}
+
+pub fn get_activity_gps_tracks(
+    db: Arc<Mutex<Connection>>,
+) -> Result<Vec<GpsRouteTrack>, String> {
+    let conn = db.lock().map_err(|_| "DB lock failed")?;
+
+    let mut stmt = conn
+        .prepare(
+            "SELECT id, activity_type, title, start_time, duration_sec, distance_meters, avg_hr, gps_track
+             FROM garmin_activities
+             WHERE gps_track IS NOT NULL AND gps_track != '' AND gps_track != '[]'
+             ORDER BY id DESC LIMIT 50",
+        )
+        .map_err(|e| e.to_string())?;
+
+    let rows = stmt
+        .query_map([], |row| {
+            let id_num: i64 = row.get(0)?;
+            let act_type: String = row.get(1)?;
+            let title: String = row.get(2)?;
+            let start_time: String = row.get(3)?;
+            let duration_sec: i32 = row.get(4)?;
+            let dist_m: f64 = row.get(5)?;
+            let avg_hr: i32 = row.get(6)?;
+            let track_json: String = row.get(7)?;
+
+            let coords: Vec<[f64; 2]> = serde_json::from_str(&track_json).unwrap_or_default();
+            let dist_km = (dist_m / 1000.0 * 100.0).round() / 100.0;
+            let dur_min = (duration_sec as f64 / 60.0).round();
+
+            let pace_str = if dist_m > 50.0 && duration_sec > 0 {
+                let sec_per_km = duration_sec as f64 / (dist_m / 1000.0);
+                let mins = (sec_per_km / 60.0).floor() as i32;
+                let secs = (sec_per_km % 60.0).round() as i32;
+                format!("{}:{:02} /km", mins, secs)
+            } else {
+                "--:-- /km".to_string()
+            };
+
+            let date_str = if start_time.len() >= 10 {
+                start_time[0..10].to_string()
+            } else {
+                start_time.clone()
+            };
+
+            Ok(GpsRouteTrack {
+                id: id_num.to_string(),
+                name: title,
+                activity_type: act_type,
+                date: date_str,
+                distance_km: dist_km,
+                duration_min: dur_min,
+                elevation_gain_m: 0.0,
+                avg_pace_min_km: pace_str,
+                avg_hr,
+                coordinates: coords,
+            })
+        })
+        .map_err(|e| e.to_string())?;
+
+    let mut list = Vec::new();
+    for track in rows.flatten() {
+        if !track.coordinates.is_empty() {
+            list.push(track);
+        }
     }
     Ok(list)
 }

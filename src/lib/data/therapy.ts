@@ -103,10 +103,10 @@ export const SOMATIC_EXERCISES: SomaticExercise[] = [
     instruction: 'Double inhale through the nose, followed by a long exhale through the mouth.',
     spokenCue: 'Take a deep breath in through your nose... top it off with a second quick sniff... and let out a long, slow sigh.',
     steps: [
-      { name: 'Deep Inhale', durationSec: 3, visualAction: 'inhale', cue: 'Inhale deep through your nose' },
-      { name: 'Quick Sniff', durationSec: 1, visualAction: 'inhale', cue: 'Quick second sniff to fill lungs' },
-      { name: 'Long Exhale', durationSec: 6, visualAction: 'exhale', cue: 'Slow exhale through mouth, drop shoulders' },
-      { name: 'Settle', durationSec: 2, visualAction: 'rest', cue: 'Pause and relax' },
+      { name: 'Deep Inhale', durationSec: 3, visualAction: 'inhale', cue: 'Inhale deep' },
+      { name: 'Quick Sniff', durationSec: 1, visualAction: 'inhale', cue: 'Top off' },
+      { name: 'Long Exhale', durationSec: 6, visualAction: 'exhale', cue: 'Slow long exhale' },
+      { name: 'Settle', durationSec: 2, visualAction: 'rest', cue: 'Pause' },
     ],
   },
   {

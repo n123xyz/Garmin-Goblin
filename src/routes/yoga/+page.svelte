@@ -11,12 +11,16 @@
   import YogaPoseSvg from '$lib/components/yoga/YogaPoseSvg.svelte';
   import { goblinState, setGoblinSpeech, loadGoblinProfile } from '$lib/state/goblin.svelte';
   import { settingsState } from '$lib/state/settings.svelte';
-  import { speakGuidance, playZenChime, stopSpeech } from '$lib/services/tts';
+  import { speakGuidance, playZenChime, stopSpeech, isTTSSpeaking } from '$lib/services/tts';
+  import { requestScreenWakeLock, releaseScreenWakeLock } from '$lib/services/wakelock';
 
   // --- Session State ---
   let isRunning = $state(false);
   let isPaused = $state(false);
   let isSinglePoseMode = $state(false);
+  let isTransitioning = $state(false);
+  let transitionDurationSec = $state(10);
+  let transitionTimeRemaining = $state(10);
   let currentPoseIndex = $state(0);
   let timeRemaining = $state(90);
   let totalElapsed = $state(0);
@@ -32,9 +36,18 @@
   let breathInterval: ReturnType<typeof setInterval> | null = null;
 
   let currentPose = $derived(YOGA_POSES[currentPoseIndex]);
+  let nextUpcomingPose = $derived(
+    currentPoseIndex < YOGA_POSES.length - 1 ? YOGA_POSES[currentPoseIndex + 1] : null
+  );
+
   let currentTargetDuration = $derived(customDurations[currentPose.id] || currentPose.defaultDurationSec);
   let poseProgress = $derived(
     currentTargetDuration > 0 ? Math.round(((currentTargetDuration - timeRemaining) / currentTargetDuration) * 100) : 0
+  );
+  let transitionProgress = $derived(
+    transitionDurationSec > 0
+      ? Math.round(((transitionDurationSec - transitionTimeRemaining) / transitionDurationSec) * 100)
+      : 0
   );
 
   let totalRoutineDuration = $derived(
@@ -58,6 +71,7 @@
   onDestroy(() => {
     stopSession();
     stopSpeech();
+    releaseScreenWakeLock();
     if (breathInterval) clearInterval(breathInterval);
   });
 
@@ -66,19 +80,21 @@
     if (breathInterval) clearInterval(breathInterval);
     let step = 0; // 0 to 12s cycle (4s inhale, 2s hold, 4s exhale, 2s rest)
     breathInterval = setInterval(() => {
-      step = (step + 1) % 12;
-      if (step < 4) {
-        breathPhase = 'Inhale';
-        breathProgress = Math.round((step / 4) * 100);
-      } else if (step < 6) {
-        breathPhase = 'Hold';
-        breathProgress = Math.round(((step - 4) / 2) * 100);
-      } else if (step < 10) {
-        breathPhase = 'Exhale';
-        breathProgress = Math.round(((step - 6) / 4) * 100);
-      } else {
-        breathPhase = 'Rest';
-        breathProgress = Math.round(((step - 10) / 2) * 100);
+      if (isRunning && !isPaused) {
+        step = (step + 1) % 12;
+        if (step < 4) {
+          breathPhase = 'Inhale';
+          breathProgress = Math.round((step / 4) * 100);
+        } else if (step < 6) {
+          breathPhase = 'Hold';
+          breathProgress = Math.round(((step - 4) / 2) * 100);
+        } else if (step < 10) {
+          breathPhase = 'Exhale';
+          breathProgress = Math.round(((step - 6) / 4) * 100);
+        } else {
+          breathPhase = 'Rest';
+          breathProgress = Math.round(((step - 10) / 2) * 100);
+        }
       }
     }, 1000);
   }
@@ -88,8 +104,10 @@
     isSinglePoseMode = singleMode;
     isRunning = true;
     isPaused = false;
+    isTransitioning = false;
     timeRemaining = customDurations[currentPose.id] || currentPose.defaultDurationSec;
 
+    await requestScreenWakeLock();
     playZenChime();
 
     if (voiceEnabled) {
@@ -100,39 +118,83 @@
     timerInterval = setInterval(() => {
       if (!isPaused) {
         totalElapsed += 1;
-        if (timeRemaining > 0) {
-          timeRemaining -= 1;
 
-          // Halfway spoken cue
-          const half = Math.floor(currentTargetDuration / 2);
-          if (timeRemaining === half && voiceEnabled && currentPose.halfwayCue) {
-            speakGuidance(currentPose.halfwayCue, { voiceStyle: selectedVoiceStyle });
-          }
-
-          // Countdown cue in last 3 seconds
-          if (timeRemaining === 3 && voiceEnabled) {
-            speakGuidance('Transitioning in three, two, one', { voiceStyle: selectedVoiceStyle });
+        if (isTransitioning) {
+          // Dedicated transition countdown between poses
+          if (transitionTimeRemaining > 1) {
+            transitionTimeRemaining -= 1;
+          } else {
+            if (isTTSSpeaking()) {
+              return;
+            }
+            completeTransition();
           }
         } else {
-          // Pose complete
-          if (isSinglePoseMode || currentPoseIndex >= YOGA_POSES.length - 1) {
-            finishSession();
+          // Active pose countdown
+          if (timeRemaining > 1) {
+            timeRemaining -= 1;
+
+            // Halfway spoken cue (only if pose is long enough and TTS isn't currently speaking)
+            const half = Math.floor(currentTargetDuration / 2);
+            if (timeRemaining === half && voiceEnabled && currentPose.halfwayCue) {
+              if (!isTTSSpeaking() && currentTargetDuration >= 35) {
+                speakGuidance(currentPose.halfwayCue, { voiceStyle: selectedVoiceStyle });
+              }
+            }
+
+            // Countdown cue in last 3 seconds (only if pose is long enough and TTS isn't currently speaking)
+            if (timeRemaining === 3 && voiceEnabled) {
+              if (!isTTSSpeaking() && currentTargetDuration >= 20) {
+                speakGuidance('Transitioning in three, two, one', { voiceStyle: selectedVoiceStyle });
+              }
+            }
           } else {
-            nextPose();
+            // If TTS is still speaking pose guidance or cue, wait for it before advancing
+            if (isTTSSpeaking()) {
+              return;
+            }
+
+            // Pose complete -> start transition or finish
+            if (isSinglePoseMode || currentPoseIndex >= YOGA_POSES.length - 1) {
+              finishSession();
+            } else {
+              startTransition();
+            }
           }
         }
       }
     }, 1000);
   }
 
-  function pauseSession() {
-    isPaused = true;
-    stopSpeech();
+  function startTransition() {
+    isTransitioning = true;
+    transitionTimeRemaining = transitionDurationSec;
+    playZenChime();
+    if (voiceEnabled && nextUpcomingPose) {
+      speakGuidance(`Prepare for ${nextUpcomingPose.name}.`, { voiceStyle: selectedVoiceStyle });
+    }
   }
 
-  function resumeSession() {
+  function completeTransition() {
+    isTransitioning = false;
+    currentPoseIndex += 1;
+    timeRemaining = customDurations[YOGA_POSES[currentPoseIndex].id] || YOGA_POSES[currentPoseIndex].defaultDurationSec;
+    playZenChime();
+    if (voiceEnabled) {
+      speakGuidance(YOGA_POSES[currentPoseIndex].spokenGuidance, { voiceStyle: selectedVoiceStyle });
+    }
+  }
+
+  async function pauseSession() {
+    isPaused = true;
+    stopSpeech();
+    await releaseScreenWakeLock();
+  }
+
+  async function resumeSession() {
     isPaused = false;
-    if (voiceEnabled && timeRemaining > 5) {
+    await requestScreenWakeLock();
+    if (voiceEnabled && !isTransitioning && timeRemaining > 5) {
       speakGuidance(`Resuming ${currentPose.name}. Breathe deeply.`, { voiceStyle: selectedVoiceStyle });
     }
   }
@@ -147,18 +209,21 @@
     }
   }
 
-  function stopSession() {
+  async function stopSession() {
     isRunning = false;
     isPaused = false;
+    isTransitioning = false;
     if (timerInterval) {
       clearInterval(timerInterval);
       timerInterval = null;
     }
     stopSpeech();
+    await releaseScreenWakeLock();
   }
 
   function nextPose() {
     if (currentPoseIndex < YOGA_POSES.length - 1) {
+      isTransitioning = false;
       currentPoseIndex += 1;
       timeRemaining = customDurations[YOGA_POSES[currentPoseIndex].id] || YOGA_POSES[currentPoseIndex].defaultDurationSec;
       playZenChime();
@@ -172,6 +237,7 @@
 
   function prevPose() {
     if (currentPoseIndex > 0) {
+      isTransitioning = false;
       currentPoseIndex -= 1;
       timeRemaining = customDurations[YOGA_POSES[currentPoseIndex].id] || YOGA_POSES[currentPoseIndex].defaultDurationSec;
       playZenChime();
@@ -182,6 +248,7 @@
   }
 
   function selectPose(idx: number) {
+    isTransitioning = false;
     currentPoseIndex = idx;
     timeRemaining = customDurations[YOGA_POSES[idx].id] || YOGA_POSES[idx].defaultDurationSec;
     if (isRunning) {
@@ -206,7 +273,7 @@
   }
 
   async function finishSession() {
-    stopSession();
+    await stopSession();
     playZenChime();
 
     const xpEarned = Math.max(50, Math.round((totalElapsed / 60) * 25));
@@ -278,20 +345,37 @@
         <!-- Stage Header: Pose Metadata -->
         <div class="flex items-start justify-between gap-4 z-10">
           <div>
-            <div class="flex items-center gap-2">
-              <span class="text-[11px] font-mono uppercase px-2.5 py-0.5 rounded-full font-bold bg-emerald-500/20 text-emerald-300 border border-emerald-500/40">
-                Pose {currentPose.number} of 8
-              </span>
-              <span class="text-[11px] font-mono px-2.5 py-0.5 rounded-full bg-zinc-800 text-zinc-400 border border-zinc-700">
-                {currentPose.category}
-              </span>
-            </div>
-            <h2 class="text-2xl md:text-3xl font-black text-zinc-100 mt-1.5 tracking-tight">
-              {currentPose.name}
-            </h2>
-            <p class="text-xs md:text-sm font-serif italic text-emerald-400 font-medium">
-              {currentPose.sanskritName}
-            </p>
+            {#if isTransitioning && nextUpcomingPose}
+              <div class="flex items-center gap-2">
+                <span class="text-[11px] font-mono uppercase px-2.5 py-0.5 rounded-full font-bold bg-cyan-500/20 text-cyan-300 border border-cyan-500/40 animate-pulse">
+                  Transitioning • Next #{nextUpcomingPose.number}
+                </span>
+                <span class="text-[11px] font-mono px-2.5 py-0.5 rounded-full bg-zinc-800 text-zinc-400 border border-zinc-700">
+                  {nextUpcomingPose.category}
+                </span>
+              </div>
+              <h2 class="text-2xl md:text-3xl font-black text-zinc-100 mt-1.5 tracking-tight flex items-center gap-2">
+                <span class="text-zinc-500 text-lg font-medium">Next:</span> {nextUpcomingPose.name}
+              </h2>
+              <p class="text-xs md:text-sm font-serif italic text-cyan-400 font-medium">
+                {nextUpcomingPose.sanskritName}
+              </p>
+            {:else}
+              <div class="flex items-center gap-2">
+                <span class="text-[11px] font-mono uppercase px-2.5 py-0.5 rounded-full font-bold bg-emerald-500/20 text-emerald-300 border border-emerald-500/40">
+                  Pose {currentPose.number} of 8
+                </span>
+                <span class="text-[11px] font-mono px-2.5 py-0.5 rounded-full bg-zinc-800 text-zinc-400 border border-zinc-700">
+                  {currentPose.category}
+                </span>
+              </div>
+              <h2 class="text-2xl md:text-3xl font-black text-zinc-100 mt-1.5 tracking-tight">
+                {currentPose.name}
+              </h2>
+              <p class="text-xs md:text-sm font-serif italic text-emerald-400 font-medium">
+                {currentPose.sanskritName}
+              </p>
+            {/if}
           </div>
 
           <!-- Voice & Pacing Control Hub -->
@@ -312,34 +396,80 @@
 
         <!-- Center: Refined Vector Model Display -->
         <div class="py-4 flex flex-col items-center justify-center my-auto z-10 relative">
-          <YogaPoseSvg
-            poseId={currentPose.id}
-            class="w-52 h-52 md:w-64 md:h-64"
-            isActive={isRunning && !isPaused}
-            accentColor={currentPose.accentColor}
-          />
+          {#if isTransitioning && nextUpcomingPose}
+            <div class="relative flex flex-col items-center justify-center">
+              <YogaPoseSvg
+                poseId={nextUpcomingPose.id}
+                class="w-52 h-52 md:w-64 md:h-64 opacity-75 scale-95 transition-all"
+                isActive={true}
+                accentColor={nextUpcomingPose.accentColor}
+              />
+              <!-- Central Transition Countdown Badge -->
+              <div class="absolute inset-0 flex flex-col items-center justify-center pointer-events-none">
+                <div class="bg-zinc-950/85 border border-cyan-500/40 px-5 py-3 rounded-3xl backdrop-blur-md shadow-2xl flex flex-col items-center">
+                  <span class="text-[10px] font-mono uppercase tracking-widest text-cyan-300 font-extrabold">Change Position</span>
+                  <span class="text-3xl md:text-4xl font-mono font-black text-white my-0.5">{transitionTimeRemaining}s</span>
+                  <span class="text-[10px] text-zinc-400">Take your time</span>
+                </div>
+              </div>
+            </div>
 
-          <!-- Posture Alignment Pill -->
-          <div class="mt-2 text-center max-w-md px-4">
-            <p class="text-xs text-zinc-300 font-medium leading-relaxed bg-zinc-900/80 px-3.5 py-1.5 rounded-2xl border border-zinc-800/80">
-              <strong class="text-emerald-400 font-semibold">Position:</strong> {currentPose.position}
-            </p>
-          </div>
+            <!-- Posture Alignment Pill & Skip Button -->
+            <div class="mt-2 text-center max-w-md px-4 flex items-center justify-center gap-2 flex-wrap">
+              <p class="text-xs text-zinc-300 font-medium leading-relaxed bg-zinc-900/80 px-3.5 py-1.5 rounded-2xl border border-zinc-800/80">
+                <strong class="text-cyan-400 font-semibold">Next Position:</strong> {nextUpcomingPose.position}
+              </p>
+              <button
+                onclick={completeTransition}
+                class="px-3 py-1.5 rounded-2xl bg-cyan-500/20 hover:bg-cyan-500/30 text-cyan-300 border border-cyan-500/40 text-xs font-bold transition-all cursor-pointer flex items-center gap-1 shrink-0 shadow-md"
+                title="Skip transition buffer and start next pose immediately"
+              >
+                <span>Ready</span>
+                <ArrowRight class="w-3.5 h-3.5" />
+              </button>
+            </div>
+          {:else}
+            <YogaPoseSvg
+              poseId={currentPose.id}
+              class="w-52 h-52 md:w-64 md:h-64"
+              isActive={isRunning && !isPaused}
+              accentColor={currentPose.accentColor}
+            />
+
+            <!-- Posture Alignment Pill -->
+            <div class="mt-2 text-center max-w-md px-4">
+              <p class="text-xs text-zinc-300 font-medium leading-relaxed bg-zinc-900/80 px-3.5 py-1.5 rounded-2xl border border-zinc-800/80">
+                <strong class="text-emerald-400 font-semibold">Position:</strong> {currentPose.position}
+              </p>
+            </div>
+          {/if}
         </div>
 
         <!-- Stage Bottom: Timer & Stage Controller -->
         <div class="space-y-3 z-10 pt-2 border-t border-zinc-800/80">
-          <!-- Progress bar for Current Pose -->
+          <!-- Progress bar for Current Pose or Transition -->
           <div class="space-y-1">
             <div class="flex justify-between text-[11px] font-mono text-zinc-400">
-              <span>Pose Progress</span>
-              <span class="text-emerald-400 font-bold">{formatTime(timeRemaining)} / {formatTime(currentTargetDuration)}</span>
+              {#if isTransitioning}
+                <span class="text-cyan-400 font-semibold">Transition Buffer</span>
+                <span class="text-cyan-300 font-bold">{transitionTimeRemaining}s / {transitionDurationSec}s</span>
+              {:else}
+                <span>Pose Progress</span>
+                <span class="text-emerald-400 font-bold">{formatTime(timeRemaining)} / {formatTime(currentTargetDuration)}</span>
+              {/if}
             </div>
             <div class="w-full h-2 rounded-full bg-zinc-900 overflow-hidden border border-zinc-800">
-              <div
-                class="h-full bg-gradient-to-r from-emerald-500 via-cyan-400 to-emerald-400 transition-all duration-300 rounded-full"
-                style="width: {poseProgress}%;"
-              ></div>
+              {#if isTransitioning}
+                <div
+                  class="h-full bg-gradient-to-r from-cyan-500 via-sky-400 to-cyan-300 transition-all duration-300 rounded-full"
+                  style="width: {transitionProgress}%;"
+                ></div>
+              {:else}
+                <div
+                  class="h-full bg-gradient-to-r from-emerald-500 via-cyan-400 to-emerald-400 transition-all duration-300 rounded-full"
+                  style="width: {poseProgress}%;"
+                ></div>
+              {/if}
             </div>
           </div>
 
@@ -389,21 +519,46 @@
               </button>
             </div>
 
-            <!-- Quick Duration Adjustments -->
-            <div class="flex items-center gap-1 text-[11px] font-mono">
-              <button
-                onclick={() => adjustDuration(currentPose.id, -15)}
-                class="px-2.5 py-1 rounded-xl bg-zinc-900 hover:bg-zinc-800 text-zinc-400 hover:text-zinc-200 border border-zinc-800 cursor-pointer"
-              >
-                -15s
-              </button>
-              <span class="text-zinc-300 font-bold px-1">{currentTargetDuration}s</span>
-              <button
-                onclick={() => adjustDuration(currentPose.id, 15)}
-                class="px-2.5 py-1 rounded-xl bg-zinc-900 hover:bg-zinc-800 text-zinc-400 hover:text-zinc-200 border border-zinc-800 cursor-pointer"
-              >
-                +15s
-              </button>
+            <!-- Quick Duration & Transition Adjustments -->
+            <div class="flex items-center gap-2 text-[11px] font-mono flex-wrap">
+              <!-- Transition Buffer Gap Setting -->
+              <div class="flex items-center gap-1.5 bg-zinc-900 px-2.5 py-1 rounded-xl border border-zinc-800" title="Transition buffer between poses">
+                <span class="text-zinc-400">Gap:</span>
+                <button
+                  onclick={() => transitionDurationSec = Math.max(5, transitionDurationSec - 5)}
+                  disabled={transitionDurationSec <= 5}
+                  class="w-5 h-5 flex items-center justify-center rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-300 disabled:opacity-40 cursor-pointer"
+                  title="Decrease transition buffer"
+                >
+                  -
+                </button>
+                <span class="text-cyan-300 font-bold min-w-[24px] text-center">{transitionDurationSec}s</span>
+                <button
+                  onclick={() => transitionDurationSec = Math.min(30, transitionDurationSec + 5)}
+                  disabled={transitionDurationSec >= 30}
+                  class="w-5 h-5 flex items-center justify-center rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-300 disabled:opacity-40 cursor-pointer"
+                  title="Increase transition buffer"
+                >
+                  +
+                </button>
+              </div>
+
+              <!-- Pose Duration Setting -->
+              <div class="flex items-center gap-1">
+                <button
+                  onclick={() => adjustDuration(currentPose.id, -15)}
+                  class="px-2.5 py-1 rounded-xl bg-zinc-900 hover:bg-zinc-800 text-zinc-400 hover:text-zinc-200 border border-zinc-800 cursor-pointer"
+                >
+                  -15s
+                </button>
+                <span class="text-zinc-300 font-bold px-1">{currentTargetDuration}s</span>
+                <button
+                  onclick={() => adjustDuration(currentPose.id, 15)}
+                  class="px-2.5 py-1 rounded-xl bg-zinc-900 hover:bg-zinc-800 text-zinc-400 hover:text-zinc-200 border border-zinc-800 cursor-pointer"
+                >
+                  +15s
+                </button>
+              </div>
             </div>
           </div>
         </div>

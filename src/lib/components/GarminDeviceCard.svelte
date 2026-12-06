@@ -10,7 +10,6 @@
     Radio,
     Sparkles,
     ShieldCheck,
-    CloudSun,
     AlertCircle,
     X,
     Flame,
@@ -189,8 +188,6 @@
         xp_earned: summary.xp_earned,
         gold_earned: summary.gold_earned,
         biometrics_updated: true,
-        weather_streamed: false,
-        weather_condition: 'USB MTP',
         last_sync_timestamp: summary.last_sync_timestamp,
         status_message: summary.status_message
       };
@@ -214,7 +211,7 @@
     }
   }
 
-  export async function handleSyncAndOffload() {
+  export async function handleSyncAndOffload(forcePullAll: boolean = false) {
     if (isSyncing) return;
     isSyncing = true;
     try {
@@ -226,7 +223,7 @@
         const res = await invoke<{ success: boolean; statusMessage: string; batteryLevel?: number; fitFiles?: string[]; syncedActivitiesCount?: number }>('plugin:litert|sync_ble_device', {
           payload: {
             macAddress: pairedDevice.mac_address,
-            forcePullAll: false
+            forcePullAll
           },
           macAddress: pairedDevice.mac_address
         });
@@ -293,26 +290,28 @@
 
 <div class="bg-gradient-to-r from-zinc-900 via-zinc-900 to-amber-950/20 border border-amber-500/30 rounded-3xl p-5 md:p-6 shadow-xl space-y-4">
   <!-- Header with Device Info & Primary Action Buttons -->
-  <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-zinc-800/80 pb-4">
-    <div class="flex items-center gap-3.5">
-      <div class="w-12 h-12 rounded-2xl bg-amber-500/20 text-amber-400 border border-amber-500/40 flex items-center justify-center shadow-[0_0_15px_rgba(245,158,11,0.2)]">
+  <div class="flex flex-col lg:flex-row lg:items-center justify-between gap-4 border-b border-zinc-800/80 pb-4">
+    <div class="flex items-center gap-3.5 min-w-0 flex-1">
+      <div class="w-12 h-12 rounded-2xl bg-amber-500/20 text-amber-400 border border-amber-500/40 flex items-center justify-center shadow-[0_0_15px_rgba(245,158,11,0.2)] shrink-0">
         <Watch class="w-6 h-6" />
       </div>
-      <div>
-        <div class="flex items-center gap-2">
-          <h3 class="text-lg font-bold text-zinc-100">
+      <div class="min-w-0 flex-1">
+        <div class="flex flex-wrap items-center gap-2">
+          <h3 class="text-lg font-bold text-zinc-100 truncate">
             {pairedDevice ? pairedDevice.device_name : 'No Garmin Watch Paired'}
           </h3>
-          <span class="flex items-center gap-1 text-[10px] px-2.5 py-0.5 rounded-full font-extrabold uppercase tracking-wider {pairedDevice?.is_connected ? 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/30' : 'bg-zinc-800 text-zinc-400 border border-zinc-700'}">
-            <span class="w-1.5 h-1.5 rounded-full {pairedDevice?.is_connected ? 'bg-emerald-400 animate-pulse' : 'bg-zinc-500'}"></span>
-            {pairedDevice?.is_connected ? 'BLE Connected' : 'BLE Standby'}
-          </span>
-          <span class="flex items-center gap-1 text-[10px] px-2.5 py-0.5 rounded-full font-extrabold uppercase tracking-wider {usbDevice?.is_attached ? 'bg-cyan-500/20 text-cyan-400 border border-cyan-500/30' : 'bg-zinc-800/80 text-zinc-500 border border-zinc-700/50'}">
-            <span class="w-1.5 h-1.5 rounded-full {usbDevice?.is_attached ? 'bg-cyan-400 animate-pulse' : 'bg-zinc-600'}"></span>
-            {usbDevice?.is_attached ? 'USB (MTP) Connected' : 'USB Cable Standby'}
-          </span>
+          <div class="flex flex-wrap items-center gap-1.5">
+            <span class="flex items-center gap-1 text-[10px] px-2.5 py-0.5 rounded-full font-extrabold uppercase tracking-wider {pairedDevice?.is_connected ? 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/30' : 'bg-zinc-800 text-zinc-400 border border-zinc-700'}">
+              <span class="w-1.5 h-1.5 rounded-full {pairedDevice?.is_connected ? 'bg-emerald-400 animate-pulse' : 'bg-zinc-500'}"></span>
+              {pairedDevice?.is_connected ? 'BLE Connected' : 'BLE Standby'}
+            </span>
+            <span class="flex items-center gap-1 text-[10px] px-2.5 py-0.5 rounded-full font-extrabold uppercase tracking-wider {usbDevice?.is_attached ? 'bg-cyan-500/20 text-cyan-400 border border-cyan-500/30' : 'bg-zinc-800/80 text-zinc-500 border border-zinc-700/50'}">
+              <span class="w-1.5 h-1.5 rounded-full {usbDevice?.is_attached ? 'bg-cyan-400 animate-pulse' : 'bg-zinc-600'}"></span>
+              {usbDevice?.is_attached ? 'USB (MTP) Connected' : 'USB Cable Standby'}
+            </span>
+          </div>
         </div>
-        <div class="flex items-center gap-3 text-xs text-zinc-400 mt-1 font-mono">
+        <div class="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-zinc-400 mt-1 font-mono">
           {#if pairedDevice}
             <span>MAC: {pairedDevice.mac_address}</span>
             {#if pairedDevice.battery_level != null}
@@ -344,12 +343,20 @@
 
       {#if pairedDevice}
         <button
-          onclick={handleSyncAndOffload}
+          onclick={() => handleSyncAndOffload(false)}
           disabled={isSyncing || isSyncingUsb}
           class="px-4 py-2 rounded-xl bg-gradient-to-r from-amber-500 to-amber-600 hover:from-amber-400 hover:to-amber-500 text-zinc-950 font-black text-xs shadow-[0_0_15px_rgba(245,158,11,0.3)] transition-all cursor-pointer disabled:opacity-50 flex items-center gap-2"
         >
           <RefreshCw class="w-4 h-4 {isSyncing ? 'animate-spin' : ''}" />
           <span>{isSyncing ? 'Syncing BLE...' : 'Sync BLE'}</span>
+        </button>
+        <button
+          onclick={() => handleSyncAndOffload(true)}
+          disabled={isSyncing || isSyncingUsb}
+          title="Force full re-sync of all historical FIT records from watch"
+          class="px-3 py-2 rounded-xl bg-zinc-950 hover:bg-zinc-800 text-zinc-400 hover:text-amber-300 border border-zinc-800 font-mono text-[11px] font-bold transition-all cursor-pointer disabled:opacity-50 flex items-center gap-1.5"
+        >
+          <span>Full Re-Sync</span>
         </button>
       {/if}
 
@@ -388,8 +395,8 @@
     </div>
   {/if}
 
-  <!-- Offload / Auto-Weather Telemetry Status Ribbon -->
-  <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+  <!-- Offload Telemetry Status Ribbon -->
+  <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
     <div class="bg-zinc-950/80 border border-zinc-800/80 rounded-2xl p-3.5 flex items-center gap-3">
       <div class="w-8 h-8 rounded-xl bg-amber-500/10 text-amber-400 flex items-center justify-center">
         <Flame class="w-4 h-4" />
@@ -407,16 +414,6 @@
       <div>
         <span class="text-[10px] uppercase font-bold text-zinc-500 block">Biometrics Sync</span>
         <span class="text-xs font-bold text-zinc-200">HR, Steps, Sleep, Stress & Body Battery</span>
-      </div>
-    </div>
-
-    <div class="bg-zinc-950/80 border border-zinc-800/80 rounded-2xl p-3.5 flex items-center gap-3">
-      <div class="w-8 h-8 rounded-xl bg-cyan-500/10 text-cyan-400 flex items-center justify-center">
-        <CloudSun class="w-4 h-4" />
-      </div>
-      <div>
-        <span class="text-[10px] uppercase font-bold text-zinc-500 block">Weather Broadcast</span>
-        <span class="text-xs font-bold text-zinc-200">Auto-streamed to watch during offload</span>
       </div>
     </div>
   </div>

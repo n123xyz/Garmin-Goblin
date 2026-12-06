@@ -84,6 +84,13 @@ async fn cloak_gps_track(
 }
 
 #[tauri::command]
+async fn get_activity_gps_tracks(
+    state: State<'_, AppState>,
+) -> Result<Vec<services::garmin::GpsRouteTrack>, String> {
+    services::garmin::get_activity_gps_tracks(state.db.clone())
+}
+
+#[tauri::command]
 async fn scan_garmin_devices(
     state: State<'_, AppState>,
 ) -> Result<Vec<services::garmin_ble::GarminDeviceInfo>, String> {
@@ -189,111 +196,6 @@ async fn import_fit_base64(
         }
     }
     services::fit_parser::ingest_parsed_fit(state.db.clone(), parsed, Some(&file_bytes))
-}
-
-#[tauri::command]
-async fn fetch_live_garmin_weather(
-    lat: f64,
-    lon: f64,
-    location_name: Option<String>,
-    privacy_cloak: Option<bool>,
-) -> Result<services::garmin_ble::GarminWeatherSyncPacket, String> {
-    services::garmin_ble::fetch_open_meteo_weather(
-        lat,
-        lon,
-        location_name,
-        privacy_cloak.unwrap_or(true),
-    )
-    .await
-}
-
-#[tauri::command]
-async fn sync_garmin_weather(
-    temp_c: f32,
-    condition_code: Option<u8>,
-    location_name: Option<String>,
-    wind_speed_ms: Option<f32>,
-    humidity: Option<u8>,
-    privacy_cloak: Option<bool>,
-) -> Result<services::garmin_ble::GarminWeatherSyncPacket, String> {
-    let cond = match condition_code.unwrap_or(0) {
-        0 => services::garmin_ble::GarminCondition::Clear,
-        1 => services::garmin_ble::GarminCondition::PartlyCloudy,
-        2 => services::garmin_ble::GarminCondition::MostlyCloudy,
-        3 => services::garmin_ble::GarminCondition::Rain,
-        4 => services::garmin_ble::GarminCondition::Snow,
-        5 => services::garmin_ble::GarminCondition::Windy,
-        6 => services::garmin_ble::GarminCondition::Thunderstorms,
-        _ => services::garmin_ble::GarminCondition::Clear,
-    };
-
-    let now_ts = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_secs() as i64;
-
-    let hourly: Vec<services::garmin_ble::GarminHourlyForecast> = (0..12)
-        .map(|i| services::garmin_ble::GarminHourlyForecast {
-            hour_offset: i as u8,
-            timestamp: now_ts + (i as i64 * 3600),
-            temp_c: temp_c + (i as f32 * 0.4) - 2.0,
-            feels_like_c: temp_c + (i as f32 * 0.4) - 2.0,
-            condition: cond,
-            pop_percent: (i as u8 * 5).min(80),
-            wind_speed_ms: wind_speed_ms.unwrap_or(4.2),
-            wind_deg: 180.0,
-            humidity: humidity.unwrap_or(55),
-        })
-        .collect();
-
-    let daily = vec![
-        services::garmin_ble::GarminDailyForecast {
-            day_offset: 0,
-            timestamp: now_ts,
-            condition: cond,
-            pop_percent: 10,
-            temp_min: temp_c - 5.0,
-            temp_max: temp_c + 3.0,
-        },
-        services::garmin_ble::GarminDailyForecast {
-            day_offset: 1,
-            timestamp: now_ts + 86400,
-            condition: services::garmin_ble::GarminCondition::PartlyCloudy,
-            pop_percent: 20,
-            temp_min: temp_c - 4.0,
-            temp_max: temp_c + 4.0,
-        },
-        services::garmin_ble::GarminDailyForecast {
-            day_offset: 2,
-            timestamp: now_ts + (86400 * 2),
-            condition: services::garmin_ble::GarminCondition::Clear,
-            pop_percent: 0,
-            temp_min: temp_c - 3.0,
-            temp_max: temp_c + 5.0,
-        },
-    ];
-
-    let packet = services::garmin_ble::build_full_garmin_weather_fit(
-        37.7749,
-        -122.4194,
-        &location_name.unwrap_or_else(|| "Goblin Peak".to_string()),
-        privacy_cloak.unwrap_or(true),
-        temp_c,
-        temp_c,
-        cond,
-        wind_speed_ms.unwrap_or(4.2),
-        180.0,
-        humidity.unwrap_or(55),
-        temp_c - 5.0,
-        temp_c + 3.0,
-        &hourly,
-        &daily,
-        Some(34),
-        Some(8.2),
-        Some(14.5),
-    );
-
-    Ok(packet)
 }
 
 // ----------------------------------------------------
@@ -526,11 +428,201 @@ async fn analyze_food_ingestion(
 async fn analyze_vision_ocr(
     state: State<'_, AppState>,
     image_uri: Option<String>,
-    _prompt_type: Option<String>,
+    prompt_type: Option<String>,
     user_notes: Option<String>,
     audio_base64: Option<String>,
 ) -> Result<VisionAnalysisResponse, String> {
+    let p_type = prompt_type.as_deref().unwrap_or("food");
+    if p_type == "receipt" || p_type == "finance" {
+        let receipt_res = state
+            .ai
+            .generate_receipt_analysis(image_uri, user_notes, audio_base64)
+            .await?;
+        return Ok(VisionAnalysisResponse {
+            detected_type: receipt_res.detected_type,
+            extracted_text: Some(format!("{} - Total: ${:.2}", receipt_res.merchant, receipt_res.total_amount)),
+            food_title: Some(receipt_res.merchant),
+            serving_size: Some(receipt_res.category),
+            estimated_calories: Some(0),
+            protein_grams: Some(0),
+            carbs_grams: Some(0),
+            fat_grams: Some(0),
+            fiber_grams: Some(0),
+            sugar_grams: Some(0),
+            sodium_mg: Some(0),
+            water_ml: Some(0),
+            health_score: Some(85),
+            clinical_assessment: receipt_res.financial_assessment,
+            goblin_comment: receipt_res.goblin_comment,
+            goblin_xp_awarded: receipt_res.goblin_xp_awarded,
+            goblin_gold_awarded: receipt_res.goblin_gold_awarded,
+        });
+    }
     analyze_food_ingestion(state, image_uri, user_notes, audio_base64).await
+}
+
+#[tauri::command]
+async fn analyze_receipt_ocr(
+    state: State<'_, AppState>,
+    image_uri: Option<String>,
+    user_notes: Option<String>,
+    audio_base64: Option<String>,
+) -> Result<services::finance::ReceiptAnalysisResponse, String> {
+    let result = state
+        .ai
+        .generate_receipt_analysis(image_uri, user_notes, audio_base64)
+        .await?;
+
+    if result.goblin_xp_awarded > 0 || result.goblin_gold_awarded > 0 {
+        let _ = services::goblin::add_xp_and_gold(
+            state.db.clone(),
+            result.goblin_xp_awarded,
+            result.goblin_gold_awarded,
+        );
+    }
+
+    Ok(result)
+}
+
+#[tauri::command]
+async fn get_financial_expenses(
+    state: State<'_, AppState>,
+    month: Option<String>,
+    category: Option<String>,
+    limit: Option<usize>,
+) -> Result<Vec<services::finance::FinancialExpense>, String> {
+    let conn = state.db.lock().map_err(|_| "DB lock failed")?;
+    services::finance::FinanceService::get_expenses(&conn, month, category, limit)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn save_financial_expense(
+    state: State<'_, AppState>,
+    input: services::finance::FinancialExpenseInput,
+) -> Result<services::finance::FinancialExpense, String> {
+    let conn = state.db.lock().map_err(|_| "DB lock failed")?;
+    let saved = services::finance::FinanceService::save_expense(&conn, input)?;
+    let _ = services::goblin::award_xp_and_gold(&conn, 20, 5);
+    Ok(saved)
+}
+
+#[tauri::command]
+async fn delete_financial_expense(
+    state: State<'_, AppState>,
+    id: i64,
+) -> Result<bool, String> {
+    let conn = state.db.lock().map_err(|_| "DB lock failed")?;
+    services::finance::FinanceService::delete_expense(&conn, id)
+}
+
+#[tauri::command]
+async fn get_financial_budgets(
+    state: State<'_, AppState>,
+) -> Result<Vec<services::finance::FinancialBudget>, String> {
+    let conn = state.db.lock().map_err(|_| "DB lock failed")?;
+    services::finance::FinanceService::get_budgets(&conn)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn set_financial_budget(
+    state: State<'_, AppState>,
+    category: String,
+    monthly_limit: f64,
+) -> Result<services::finance::FinancialBudget, String> {
+    let conn = state.db.lock().map_err(|_| "DB lock failed")?;
+    services::finance::FinanceService::set_budget(&conn, &category, monthly_limit)
+}
+
+#[tauri::command]
+async fn get_financial_summary(
+    state: State<'_, AppState>,
+    month: Option<String>,
+) -> Result<services::finance::FinancialSummary, String> {
+    let (garmin_stress, garmin_hr) = services::garmin::get_latest_biometrics(state.db.clone())
+        .map(|b| (b.stress_level, b.current_hr))
+        .unwrap_or((25, 70));
+
+    let conn = state.db.lock().map_err(|_| "DB lock failed")?;
+    services::finance::FinanceService::get_financial_summary(
+        &conn,
+        month,
+        garmin_stress,
+        garmin_hr,
+    )
+}
+
+#[tauri::command]
+async fn save_financial_stress_record(
+    state: State<'_, AppState>,
+    input: services::finance::FinancialStressRecordInput,
+) -> Result<services::finance::FinancialStressRecord, String> {
+    let conn = state.db.lock().map_err(|_| "DB lock failed")?;
+    let saved = services::finance::FinanceService::save_financial_stress_record(&conn, input)?;
+    let _ = services::goblin::award_xp_and_gold(&conn, 35, 10);
+    Ok(saved)
+}
+
+#[tauri::command]
+async fn get_financial_stress_records(
+    state: State<'_, AppState>,
+    limit: Option<usize>,
+) -> Result<Vec<services::finance::FinancialStressRecord>, String> {
+    let conn = state.db.lock().map_err(|_| "DB lock failed")?;
+    services::finance::FinanceService::get_financial_stress_records(&conn, limit)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn reframe_financial_stress(
+    state: State<'_, AppState>,
+    situation: String,
+    automatic_thought: String,
+    category: String,
+) -> Result<services::finance::FinancialReframeResult, String> {
+    let biometrics = services::garmin::get_latest_biometrics(state.db.clone())
+        .unwrap_or_else(|_| services::garmin::GarminBiometrics {
+            id: 0,
+            timestamp: String::new(),
+            date: chrono::Local::now().format("%Y-%m-%d").to_string(),
+            body_battery: 80,
+            body_battery_drain: 0,
+            body_battery_charge: 0,
+            stress_level: 25,
+            resting_hr: 60,
+            current_hr: 70,
+            hrv_status: "Balanced".to_string(),
+            hrv_rmssd: 45,
+            sleep_score: 80,
+            sleep_duration_sec: 28800,
+            sleep_deep_sec: 5400,
+            sleep_rem_sec: 6480,
+            sleep_light_sec: 16920,
+            sleep_awake_sec: 0,
+            steps: 0,
+            step_goal: 10000,
+            active_calories: 0,
+            total_calories: 2000,
+            intensity_minutes: 0,
+            vo2_max: 48.0,
+            respiration_rate: 14,
+            spo2: 98,
+        });
+
+    let history_bio = services::garmin::get_biometrics_history(state.db.clone(), 7)
+        .unwrap_or_default();
+
+    state
+        .ai
+        .generate_financial_stress_reframe(
+            situation,
+            automatic_thought,
+            category,
+            biometrics,
+            history_bio,
+        )
+        .await
 }
 
 #[tauri::command]
@@ -758,6 +850,16 @@ async fn get_calendar_month(
 }
 
 #[tauri::command]
+async fn get_calendar_range(
+    state: State<'_, AppState>,
+    start_date: String,
+    end_date: String,
+) -> Result<Vec<services::journal::CalendarDaySummary>, String> {
+    let conn = state.db.lock().map_err(|e| e.to_string())?;
+    services::journal::JournalService::get_calendar_range(&conn, &start_date, &end_date).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
 async fn save_carit_session(
     state: State<'_, AppState>,
     session: services::carit::CaritSessionRecord,
@@ -930,8 +1032,6 @@ pub fn run() {
             get_activities,
             log_activity,
             sync_garmin_activity,
-            sync_garmin_weather,
-            fetch_live_garmin_weather,
             scan_garmin_devices,
             pair_garmin_device,
             unpair_garmin_device,
@@ -943,6 +1043,7 @@ pub fn run() {
             import_fit_file,
             import_fit_base64,
             cloak_gps_track,
+            get_activity_gps_tracks,
             get_goblin_profile,
             get_quests,
             claim_quest_reward,
@@ -970,6 +1071,7 @@ pub fn run() {
             save_emotional_log,
             delete_emotional_log,
             get_calendar_month,
+            get_calendar_range,
             save_calendar_events,
             get_calendar_events_for_date,
             get_calendar_events_for_range,
@@ -987,6 +1089,16 @@ pub fn run() {
             save_cbt_thought_record,
             get_cbt_thought_records,
             delete_cbt_thought_record,
+            analyze_receipt_ocr,
+            get_financial_expenses,
+            save_financial_expense,
+            delete_financial_expense,
+            get_financial_budgets,
+            set_financial_budget,
+            get_financial_summary,
+            save_financial_stress_record,
+            get_financial_stress_records,
+            reframe_financial_stress,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Garmin Goblin application");

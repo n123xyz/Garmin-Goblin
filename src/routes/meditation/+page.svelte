@@ -14,7 +14,8 @@
   import BodyScanVisualizer from '$lib/components/meditation/BodyScanVisualizer.svelte';
   import { goblinState, setGoblinSpeech, loadGoblinProfile } from '$lib/state/goblin.svelte';
   import { settingsState } from '$lib/state/settings.svelte';
-  import { speakGuidance, playZenChime, stopSpeech } from '$lib/services/tts';
+  import { speakGuidance, playZenChime, stopSpeech, isTTSSpeaking } from '$lib/services/tts';
+  import { requestScreenWakeLock, releaseScreenWakeLock } from '$lib/services/wakelock';
 
   // --- Session State ---
   let selectedExerciseIndex = $state(0);
@@ -26,15 +27,21 @@
   let voiceEnabled = $state(true);
   let selectedVoiceStyle = $state(settingsState.tts_voice_style || 'voice_styles/F1.json');
 
-  // Box Breathing specific cycle state (4s Inhale, 4s Hold, 4s Exhale, 4s Hold)
-  let boxPhase = $state<'Inhale' | 'Hold Full' | 'Exhale' | 'Hold Empty'>('Inhale');
-  let boxPhaseSeconds = $state(4);
-
   let timerInterval: ReturnType<typeof setInterval> | null = null;
-  let boxInterval: ReturnType<typeof setInterval> | null = null;
 
   let currentExercise = $derived(MEDITATION_EXERCISES[selectedExerciseIndex]);
   let currentStep = $derived(currentExercise.steps[currentStepIndex] || currentExercise.steps[0]);
+
+  // Box Breathing cycle derived directly from step state (100% synchronized)
+  let boxPhase = $derived<'Prepare' | 'Inhale' | 'Hold Full' | 'Exhale' | 'Hold Empty'>(
+    currentExercise.id !== 'box-breathing' ? 'Inhale' :
+    currentStepIndex === 0 ? 'Prepare' :
+    currentStepIndex === 1 ? 'Inhale' :
+    currentStepIndex === 2 ? 'Hold Full' :
+    currentStepIndex === 3 ? 'Exhale' :
+    'Hold Empty'
+  );
+  let boxPhaseSeconds = $derived(timeRemainingInStep);
 
   let totalExerciseDuration = $derived(
     currentExercise.steps.reduce((acc, s) => acc + s.durationSec, 0)
@@ -53,6 +60,7 @@
   onDestroy(() => {
     stopSession();
     stopSpeech();
+    releaseScreenWakeLock();
   });
 
   // --- Session Flow ---
@@ -63,36 +71,41 @@
     timeRemainingInStep = MEDITATION_EXERCISES[idx].steps[0].durationSec;
   }
 
-  function startSession() {
+  async function startSession() {
     isRunning = true;
     isPaused = false;
     timeRemainingInStep = currentStep.durationSec;
 
+    await requestScreenWakeLock();
     playZenChime();
 
     if (voiceEnabled) {
       speakGuidance(currentStep.spokenGuidance, { voiceStyle: selectedVoiceStyle });
     }
 
-    if (currentExercise.id === 'box-breathing') {
-      startBoxCycle();
-    }
-
     if (timerInterval) clearInterval(timerInterval);
     timerInterval = setInterval(() => {
       if (!isPaused) {
         totalElapsed += 1;
-        if (timeRemainingInStep > 0) {
+        if (timeRemainingInStep > 1) {
           timeRemainingInStep -= 1;
         } else {
+          // If TTS is still speaking the current step's guidance, wait for it before advancing
+          if (isTTSSpeaking()) {
+            return;
+          }
+
           // Advance to next step
           if (currentStepIndex < currentExercise.steps.length - 1) {
             nextStep();
           } else {
-            // For box breathing, loop cycles until user finishes or 4 min reached
+            // For box breathing, loop cycles until user finishes or target duration reached
             if (currentExercise.id === 'box-breathing' && totalElapsed < currentExercise.defaultDurationMin * 60) {
               currentStepIndex = 1; // Loop back to Inhale
               timeRemainingInStep = currentExercise.steps[1].durationSec;
+              if (voiceEnabled) {
+                speakGuidance(currentExercise.steps[1].spokenGuidance, { voiceStyle: selectedVoiceStyle });
+              }
             } else {
               finishSession();
             }
@@ -102,36 +115,15 @@
     }, 1000);
   }
 
-  function startBoxCycle() {
-    if (boxInterval) clearInterval(boxInterval);
-    let boxSeconds = 0;
-    boxInterval = setInterval(() => {
-      if (isRunning && !isPaused && currentExercise.id === 'box-breathing') {
-        boxSeconds = (boxSeconds + 1) % 16;
-        if (boxSeconds < 4) {
-          boxPhase = 'Inhale';
-          boxPhaseSeconds = 4 - (boxSeconds % 4);
-        } else if (boxSeconds < 8) {
-          boxPhase = 'Hold Full';
-          boxPhaseSeconds = 4 - (boxSeconds % 4);
-        } else if (boxSeconds < 12) {
-          boxPhase = 'Exhale';
-          boxPhaseSeconds = 4 - (boxSeconds % 4);
-        } else {
-          boxPhase = 'Hold Empty';
-          boxPhaseSeconds = 4 - (boxSeconds % 4);
-        }
-      }
-    }, 1000);
-  }
-
-  function pauseSession() {
+  async function pauseSession() {
     isPaused = true;
     stopSpeech();
+    await releaseScreenWakeLock();
   }
 
-  function resumeSession() {
+  async function resumeSession() {
     isPaused = false;
+    await requestScreenWakeLock();
     if (voiceEnabled && timeRemainingInStep > 5) {
       speakGuidance(`Resuming ${currentStep.title}. Breathe gently.`, { voiceStyle: selectedVoiceStyle });
     }
@@ -147,25 +139,24 @@
     }
   }
 
-  function stopSession() {
+  async function stopSession() {
     isRunning = false;
     isPaused = false;
     if (timerInterval) {
       clearInterval(timerInterval);
       timerInterval = null;
     }
-    if (boxInterval) {
-      clearInterval(boxInterval);
-      boxInterval = null;
-    }
     stopSpeech();
+    await releaseScreenWakeLock();
   }
 
   function nextStep() {
     if (currentStepIndex < currentExercise.steps.length - 1) {
       currentStepIndex += 1;
       timeRemainingInStep = currentExercise.steps[currentStepIndex].durationSec;
-      playZenChime();
+      if (currentExercise.id !== 'box-breathing') {
+        playZenChime();
+      }
       if (voiceEnabled) {
         speakGuidance(currentExercise.steps[currentStepIndex].spokenGuidance, { voiceStyle: selectedVoiceStyle });
       }
@@ -178,7 +169,9 @@
     if (currentStepIndex > 0) {
       currentStepIndex -= 1;
       timeRemainingInStep = currentExercise.steps[currentStepIndex].durationSec;
-      playZenChime();
+      if (currentExercise.id !== 'box-breathing') {
+        playZenChime();
+      }
       if (voiceEnabled) {
         speakGuidance(currentExercise.steps[currentStepIndex].spokenGuidance, { voiceStyle: selectedVoiceStyle });
       }
@@ -295,7 +288,7 @@
               isActive={isRunning && !isPaused}
               phase={boxPhase}
               secondsRemainingInPhase={boxPhaseSeconds}
-              phaseProgress={((4 - boxPhaseSeconds) / 4) * 100}
+              phaseProgress={stepProgress}
             />
           {:else if currentExercise.id === 'grounding-54321'}
             <GroundingVisualizer

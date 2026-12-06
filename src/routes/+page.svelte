@@ -35,17 +35,17 @@
   });
 </script>
 
-<div class="max-w-6xl mx-auto p-4 md:p-6 w-full space-y-6">
+<div class="max-w-6xl mx-auto p-4 md:p-6 w-full max-w-full overflow-x-hidden space-y-6">
   <!-- Top Hero Header with Level Bar -->
   <div class="bg-gradient-to-r from-zinc-900 via-zinc-900 to-emerald-950/30 border border-emerald-500/20 rounded-3xl p-4 md:p-6 shadow-xl flex flex-col md:flex-row items-center justify-between gap-4">
-    <div class="flex items-center gap-4">
+    <div class="flex items-center gap-4 min-w-0">
       <div class="w-12 h-12 rounded-2xl bg-emerald-500/20 border border-emerald-500/40 flex items-center justify-center text-2xl shrink-0 shadow-[0_0_15px_rgba(16,185,129,0.3)]">
         👹
       </div>
-      <div>
-        <h1 class="text-xl md:text-2xl font-black text-zinc-100 flex items-center gap-2">
-          {goblin?.name || 'Gribble'}'s Cavern
-          <span class="text-xs px-2.5 py-0.5 rounded-full font-bold bg-amber-500/20 text-amber-300 border border-amber-500/40">
+      <div class="min-w-0">
+        <h1 class="text-xl md:text-2xl font-black text-zinc-100 flex flex-wrap items-center gap-2">
+          <span>{goblin?.name || 'Gribble'}'s Cavern</span>
+          <span class="text-xs px-2.5 py-0.5 rounded-full font-bold bg-amber-500/20 text-amber-300 border border-amber-500/40 shrink-0">
             {goblin?.evolution_rank || 'Cave Scamp'}
           </span>
         </h1>
@@ -160,25 +160,25 @@
       </div>
 
       <!-- Sleep Architecture & Advisor Quick Banner -->
-      <div class="bg-gradient-to-r from-indigo-950/40 via-zinc-900 to-purple-950/30 border border-indigo-500/30 hover:border-indigo-500/50 rounded-2xl p-4 flex items-center justify-between transition-all">
-        <div class="flex items-center gap-3">
-          <div class="w-10 h-10 rounded-xl bg-indigo-500/20 text-indigo-300 border border-indigo-500/40 flex items-center justify-center text-lg shadow-[0_0_12px_rgba(99,102,241,0.2)]">
+      <div class="bg-gradient-to-r from-indigo-950/40 via-zinc-900 to-purple-950/30 border border-indigo-500/30 hover:border-indigo-500/50 rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 transition-all">
+        <div class="flex items-center gap-3 min-w-0 flex-1">
+          <div class="w-10 h-10 rounded-xl bg-indigo-500/20 text-indigo-300 border border-indigo-500/40 flex items-center justify-center text-lg shadow-[0_0_12px_rgba(99,102,241,0.2)] shrink-0">
             🌙
           </div>
-          <div>
-            <div class="flex items-center gap-2">
+          <div class="min-w-0 flex-1">
+            <div class="flex flex-wrap items-center gap-2">
               <h4 class="text-sm font-bold text-zinc-100">Sleep Architecture & Advisor</h4>
-              <span class="text-[10px] px-2 py-0.5 rounded-full font-bold bg-indigo-500/20 text-indigo-300 border border-indigo-500/40 uppercase tracking-wider">
+              <span class="text-[10px] px-2 py-0.5 rounded-full font-bold bg-indigo-500/20 text-indigo-300 border border-indigo-500/40 uppercase tracking-wider shrink-0">
                 Circadian AI
               </span>
             </div>
-            <span class="text-xs text-zinc-400 mt-0.5 block">Deep & REM hypnograms, multi-night history, sleep debt, and bedtime coaching.</span>
+            <span class="text-xs text-zinc-400 mt-0.5 block break-words">Deep & REM hypnograms, multi-night history, sleep debt, and bedtime coaching.</span>
           </div>
         </div>
 
         <a 
           href="/sleep" 
-          class="px-3.5 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-zinc-100 font-bold text-xs flex items-center gap-1.5 transition-all shadow-md shadow-indigo-600/30 shrink-0"
+          class="px-3.5 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-zinc-100 font-bold text-xs flex items-center gap-1.5 transition-all shadow-md shadow-indigo-600/30 shrink-0 self-end sm:self-center"
         >
           <span>Sleep Advisor</span>
           <ChevronRight class="w-3.5 h-3.5" />
@@ -186,19 +186,19 @@
       </div>
 
       <!-- CARIT Cognitive Readiness Quick Banner -->
-      <div class="bg-gradient-to-r from-indigo-950/40 via-zinc-900 to-indigo-950/30 border border-indigo-500/30 hover:border-indigo-500/50 rounded-2xl p-4 flex items-center justify-between transition-all">
-        <div class="flex items-center gap-3">
-          <div class="w-10 h-10 rounded-xl bg-indigo-500/20 text-indigo-300 border border-indigo-500/40 flex items-center justify-center text-lg shadow-[0_0_12px_rgba(99,102,241,0.2)]">
+      <div class="bg-gradient-to-r from-indigo-950/40 via-zinc-900 to-indigo-950/30 border border-indigo-500/30 hover:border-indigo-500/50 rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 transition-all">
+        <div class="flex items-center gap-3 min-w-0 flex-1">
+          <div class="w-10 h-10 rounded-xl bg-indigo-500/20 text-indigo-300 border border-indigo-500/40 flex items-center justify-center text-lg shadow-[0_0_12px_rgba(99,102,241,0.2)] shrink-0">
             🧠
           </div>
-          <div>
-            <div class="flex items-center gap-2">
+          <div class="min-w-0 flex-1">
+            <div class="flex flex-wrap items-center gap-2">
               <h4 class="text-sm font-bold text-zinc-100">CARIT Motor Inhibition</h4>
-              <span class="text-[10px] px-2 py-0.5 rounded-full font-bold {todayCarit?.hasCompletedToday ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40' : 'bg-indigo-500/20 text-indigo-300 border border-indigo-500/40'} uppercase tracking-wider">
+              <span class="text-[10px] px-2 py-0.5 rounded-full font-bold {todayCarit?.hasCompletedToday ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40' : 'bg-indigo-500/20 text-indigo-300 border border-indigo-500/40'} uppercase tracking-wider shrink-0">
                 {todayCarit?.hasCompletedToday ? `Score ${todayCarit.latestScore}/100` : 'Daily Test'}
               </span>
             </div>
-            <span class="text-xs text-zinc-400 mt-0.5 block">
+            <span class="text-xs text-zinc-400 mt-0.5 block break-words">
               {todayCarit?.hasCompletedToday 
                 ? `Last test: ${todayCarit.latestMeanRtMs?.toFixed(0)}ms RT • ${((todayCarit.latestInhibitionAcc || 0) * 100).toFixed(0)}% inhibition control` 
                 : 'Test your motor reaction speed and executive inhibitory control (~75s).'}
@@ -208,7 +208,7 @@
 
         <a 
           href="/carit" 
-          class="px-3.5 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-zinc-100 font-bold text-xs flex items-center gap-1.5 transition-all shadow-md shadow-indigo-600/30 shrink-0"
+          class="px-3.5 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-zinc-100 font-bold text-xs flex items-center gap-1.5 transition-all shadow-md shadow-indigo-600/30 shrink-0 self-end sm:self-center"
         >
           <span>{todayCarit?.hasCompletedToday ? 'Retest' : 'Start Test'}</span>
           <ChevronRight class="w-3.5 h-3.5" />
@@ -216,19 +216,19 @@
       </div>
 
       <!-- FACENAME Associative Memory Quick Banner -->
-      <div class="bg-gradient-to-r from-purple-950/40 via-zinc-900 to-purple-950/30 border border-purple-500/30 hover:border-purple-500/50 rounded-2xl p-4 flex items-center justify-between transition-all">
-        <div class="flex items-center gap-3">
-          <div class="w-10 h-10 rounded-xl bg-purple-500/20 text-purple-300 border border-purple-500/40 flex items-center justify-center text-lg shadow-[0_0_12px_rgba(168,85,247,0.2)]">
+      <div class="bg-gradient-to-r from-purple-950/40 via-zinc-900 to-purple-950/30 border border-purple-500/30 hover:border-purple-500/50 rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 transition-all">
+        <div class="flex items-center gap-3 min-w-0 flex-1">
+          <div class="w-10 h-10 rounded-xl bg-purple-500/20 text-purple-300 border border-purple-500/40 flex items-center justify-center text-lg shadow-[0_0_12px_rgba(168,85,247,0.2)] shrink-0">
             🧩
           </div>
-          <div>
-            <div class="flex items-center gap-2">
+          <div class="min-w-0 flex-1">
+            <div class="flex flex-wrap items-center gap-2">
               <h4 class="text-sm font-bold text-zinc-100">FACENAME Associative Memory</h4>
-              <span class="text-[10px] px-2 py-0.5 rounded-full font-bold {todayFaceName?.hasCompletedToday ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40' : 'bg-purple-500/20 text-purple-300 border border-purple-500/40'} uppercase tracking-wider">
+              <span class="text-[10px] px-2 py-0.5 rounded-full font-bold {todayFaceName?.hasCompletedToday ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40' : 'bg-purple-500/20 text-purple-300 border border-purple-500/40'} uppercase tracking-wider shrink-0">
                 {todayFaceName?.hasCompletedToday ? `Score ${todayFaceName.latestScore}/100` : 'Daily Test'}
               </span>
             </div>
-            <span class="text-xs text-zinc-400 mt-0.5 block">
+            <span class="text-xs text-zinc-400 mt-0.5 block break-words">
               {todayFaceName?.hasCompletedToday 
                 ? `Last test: ${((todayFaceName.latestRecallAccuracy || 0) * 100).toFixed(0)}% Recall • ${todayFaceName.latestRecallRtMs?.toFixed(0)}ms retrieval latency` 
                 : 'Study face-name pairs, complete speed distractor, and test recall (~90s).'}
@@ -238,7 +238,7 @@
 
         <a 
           href="/facename" 
-          class="px-3.5 py-1.5 rounded-xl bg-purple-600 hover:bg-purple-500 text-zinc-100 font-bold text-xs flex items-center gap-1.5 transition-all shadow-md shadow-purple-600/30 shrink-0"
+          class="px-3.5 py-1.5 rounded-xl bg-purple-600 hover:bg-purple-500 text-zinc-100 font-bold text-xs flex items-center gap-1.5 transition-all shadow-md shadow-purple-600/30 shrink-0 self-end sm:self-center"
         >
           <span>{todayFaceName?.hasCompletedToday ? 'Retest' : 'Start Test'}</span>
           <ChevronRight class="w-3.5 h-3.5" />
@@ -246,19 +246,19 @@
       </div>
 
       <!-- VISMOTOR Visuomotor Speed Quick Banner -->
-      <div class="bg-gradient-to-r from-cyan-950/40 via-zinc-900 to-cyan-950/30 border border-cyan-500/30 hover:border-cyan-500/50 rounded-2xl p-4 flex items-center justify-between transition-all">
-        <div class="flex items-center gap-3">
-          <div class="w-10 h-10 rounded-xl bg-cyan-500/20 text-cyan-300 border border-cyan-500/40 flex items-center justify-center text-lg shadow-[0_0_12px_rgba(6,182,212,0.2)]">
+      <div class="bg-gradient-to-r from-cyan-950/40 via-zinc-900 to-cyan-950/30 border border-cyan-500/30 hover:border-cyan-500/50 rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 transition-all">
+        <div class="flex items-center gap-3 min-w-0 flex-1">
+          <div class="w-10 h-10 rounded-xl bg-cyan-500/20 text-cyan-300 border border-cyan-500/40 flex items-center justify-center text-lg shadow-[0_0_12px_rgba(6,182,212,0.2)] shrink-0">
             ⚡
           </div>
-          <div>
-            <div class="flex items-center gap-2">
+          <div class="min-w-0 flex-1">
+            <div class="flex flex-wrap items-center gap-2">
               <h4 class="text-sm font-bold text-zinc-100">VISMOTOR Choice Reaction</h4>
-              <span class="text-[10px] px-2 py-0.5 rounded-full font-bold {todayVismotor?.hasCompletedToday ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40' : 'bg-cyan-500/20 text-cyan-300 border border-cyan-500/40'} uppercase tracking-wider">
+              <span class="text-[10px] px-2 py-0.5 rounded-full font-bold {todayVismotor?.hasCompletedToday ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40' : 'bg-cyan-500/20 text-cyan-300 border border-cyan-500/40'} uppercase tracking-wider shrink-0">
                 {todayVismotor?.hasCompletedToday ? `Score ${todayVismotor.latestScore}/100` : 'Daily Test'}
               </span>
             </div>
-            <span class="text-xs text-zinc-400 mt-0.5 block">
+            <span class="text-xs text-zinc-400 mt-0.5 block break-words">
               {todayVismotor?.hasCompletedToday 
                 ? `Last test: ${todayVismotor.latestMeanRtMs?.toFixed(0)}ms RT • ${((todayVismotor.latestAccuracy || 0) * 100).toFixed(0)}% choice accuracy` 
                 : 'Test visual processing speed and left vs right spatial choice reaction (~60s).'}
@@ -268,7 +268,7 @@
 
         <a 
           href="/vismotor" 
-          class="px-3.5 py-1.5 rounded-xl bg-cyan-600 hover:bg-cyan-500 text-zinc-100 font-bold text-xs flex items-center gap-1.5 transition-all shadow-md shadow-cyan-600/30 shrink-0"
+          class="px-3.5 py-1.5 rounded-xl bg-cyan-600 hover:bg-cyan-500 text-zinc-100 font-bold text-xs flex items-center gap-1.5 transition-all shadow-md shadow-cyan-600/30 shrink-0 self-end sm:self-center"
         >
           <span>{todayVismotor?.hasCompletedToday ? 'Retest' : 'Start Test'}</span>
           <ChevronRight class="w-3.5 h-3.5" />
@@ -276,14 +276,14 @@
       </div>
 
       <!-- Quick Biometric Summary Banner -->
-      <div class="bg-zinc-900/90 border border-zinc-800 rounded-2xl p-4 flex items-center justify-between">
-        <div class="flex items-center gap-3">
-          <div class="w-10 h-10 rounded-xl bg-emerald-500/20 text-emerald-400 flex items-center justify-center font-bold">
+      <div class="bg-zinc-900/90 border border-zinc-800 rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div class="flex items-center gap-3 min-w-0 flex-1">
+          <div class="w-10 h-10 rounded-xl bg-emerald-500/20 text-emerald-400 flex items-center justify-center font-bold shrink-0">
             💓
           </div>
-          <div>
-            <span class="text-xs text-zinc-400 font-semibold block">Heart Rate & HRV Status</span>
-            <span class="text-sm font-bold text-zinc-200">
+          <div class="min-w-0 flex-1">
+            <span class="text-xs text-zinc-400 font-semibold block truncate">Heart Rate & HRV Status</span>
+            <span class="text-xs sm:text-sm font-bold text-zinc-200 block break-words">
               Resting: {bio?.resting_hr || 0} bpm • HRV: {bio?.hrv_status || 'No Data'} {bio && bio.hrv_rmssd > 0 ? `(${bio.hrv_rmssd} ms)` : ''}
             </span>
           </div>
@@ -291,7 +291,7 @@
 
         <a 
           href="/biometrics" 
-          class="flex items-center gap-1 text-xs text-emerald-400 font-bold hover:underline"
+          class="flex items-center gap-1 text-xs text-emerald-400 font-bold hover:underline shrink-0 self-end sm:self-center"
         >
           <span>Graphs</span>
           <ChevronRight class="w-4 h-4" />
@@ -299,25 +299,25 @@
       </div>
 
       <!-- SuperTonic Guided Yoga Studio Quick Banner -->
-      <div class="bg-gradient-to-r from-purple-950/40 via-zinc-900 to-emerald-950/30 border border-purple-500/30 hover:border-purple-500/50 rounded-2xl p-4 flex items-center justify-between transition-all">
-        <div class="flex items-center gap-3">
-          <div class="w-10 h-10 rounded-xl bg-purple-500/20 text-purple-300 border border-purple-500/40 flex items-center justify-center text-lg">
+      <div class="bg-gradient-to-r from-purple-950/40 via-zinc-900 to-emerald-950/30 border border-purple-500/30 hover:border-purple-500/50 rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 transition-all">
+        <div class="flex items-center gap-3 min-w-0 flex-1">
+          <div class="w-10 h-10 rounded-xl bg-purple-500/20 text-purple-300 border border-purple-500/40 flex items-center justify-center text-lg shrink-0">
             🧘‍♀️
           </div>
-          <div>
-            <div class="flex items-center gap-2">
+          <div class="min-w-0 flex-1">
+            <div class="flex flex-wrap items-center gap-2">
               <h4 class="text-sm font-bold text-zinc-100">SuperTonic Guided Yoga</h4>
-              <span class="text-[10px] px-2 py-0.5 rounded-full font-bold bg-purple-500/20 text-purple-300 border border-purple-500/40 uppercase tracking-wider">
+              <span class="text-[10px] px-2 py-0.5 rounded-full font-bold bg-purple-500/20 text-purple-300 border border-purple-500/40 uppercase tracking-wider shrink-0">
                 8 Poses
               </span>
             </div>
-            <span class="text-xs text-zinc-400 mt-0.5 block">Neural TTS spoken guidance, posture cues, and mindful flow.</span>
+            <span class="text-xs text-zinc-400 mt-0.5 block break-words">Neural TTS spoken guidance, posture cues, and mindful flow.</span>
           </div>
         </div>
 
         <a 
           href="/yoga" 
-          class="px-3.5 py-1.5 rounded-xl bg-purple-600 hover:bg-purple-500 text-zinc-100 font-bold text-xs flex items-center gap-1.5 transition-all shadow-md shadow-purple-600/30 shrink-0"
+          class="px-3.5 py-1.5 rounded-xl bg-purple-600 hover:bg-purple-500 text-zinc-100 font-bold text-xs flex items-center gap-1.5 transition-all shadow-md shadow-purple-600/30 shrink-0 self-end sm:self-center"
         >
           <span>Start Flow</span>
           <ChevronRight class="w-3.5 h-3.5" />
@@ -325,25 +325,25 @@
       </div>
 
       <!-- SuperTonic Guided Meditation Sanctuary Quick Banner -->
-      <div class="bg-gradient-to-r from-cyan-950/40 via-zinc-900 to-emerald-950/30 border border-cyan-500/30 hover:border-cyan-500/50 rounded-2xl p-4 flex items-center justify-between transition-all">
-        <div class="flex items-center gap-3">
-          <div class="w-10 h-10 rounded-xl bg-cyan-500/20 text-cyan-300 border border-cyan-500/40 flex items-center justify-center text-lg">
+      <div class="bg-gradient-to-r from-cyan-950/40 via-zinc-900 to-emerald-950/30 border border-cyan-500/30 hover:border-cyan-500/50 rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 transition-all">
+        <div class="flex items-center gap-3 min-w-0 flex-1">
+          <div class="w-10 h-10 rounded-xl bg-cyan-500/20 text-cyan-300 border border-cyan-500/40 flex items-center justify-center text-lg shrink-0">
             🧘‍♂️
           </div>
-          <div>
-            <div class="flex items-center gap-2">
+          <div class="min-w-0 flex-1">
+            <div class="flex flex-wrap items-center gap-2">
               <h4 class="text-sm font-bold text-zinc-100">Guided Meditation Sanctuary</h4>
-              <span class="text-[10px] px-2 py-0.5 rounded-full font-bold bg-cyan-500/20 text-cyan-300 border border-cyan-500/40 uppercase tracking-wider">
+              <span class="text-[10px] px-2 py-0.5 rounded-full font-bold bg-cyan-500/20 text-cyan-300 border border-cyan-500/40 uppercase tracking-wider shrink-0">
                 4 Practices
               </span>
             </div>
-            <span class="text-xs text-zinc-400 mt-0.5 block">Box breathing, 5-4-3-2-1 grounding, Leaves on a Stream, & Yoga Nidra body scan.</span>
+            <span class="text-xs text-zinc-400 mt-0.5 block break-words">Box breathing, 5-4-3-2-1 grounding, Leaves on a Stream, & Yoga Nidra body scan.</span>
           </div>
         </div>
 
         <a 
           href="/meditation" 
-          class="px-3.5 py-1.5 rounded-xl bg-cyan-600 hover:bg-cyan-500 text-zinc-950 font-black text-xs flex items-center gap-1.5 transition-all shadow-md shadow-cyan-600/30 shrink-0"
+          class="px-3.5 py-1.5 rounded-xl bg-cyan-600 hover:bg-cyan-500 text-zinc-950 font-black text-xs flex items-center gap-1.5 transition-all shadow-md shadow-cyan-600/30 shrink-0 self-end sm:self-center"
         >
           <span>Meditate</span>
           <ChevronRight class="w-3.5 h-3.5" />
@@ -351,25 +351,25 @@
       </div>
 
       <!-- Habits, Food & Emotional Calendar Banner -->
-      <div class="bg-gradient-to-r from-amber-950/30 via-zinc-900 to-indigo-950/30 border border-amber-500/30 hover:border-amber-500/50 rounded-2xl p-4 flex items-center justify-between transition-all">
-        <div class="flex items-center gap-3">
-          <div class="w-10 h-10 rounded-xl bg-amber-500/20 text-amber-300 border border-amber-500/40 flex items-center justify-center text-lg">
+      <div class="bg-gradient-to-r from-amber-950/30 via-zinc-900 to-indigo-950/30 border border-amber-500/30 hover:border-amber-500/50 rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 transition-all">
+        <div class="flex items-center gap-3 min-w-0 flex-1">
+          <div class="w-10 h-10 rounded-xl bg-amber-500/20 text-amber-300 border border-amber-500/40 flex items-center justify-center text-lg shrink-0">
             📅
           </div>
-          <div>
-            <div class="flex items-center gap-2">
+          <div class="min-w-0 flex-1">
+            <div class="flex flex-wrap items-center gap-2">
               <h4 class="text-sm font-bold text-zinc-100">Habits, Food & Mood Calendar</h4>
-              <span class="text-[10px] px-2 py-0.5 rounded-full font-bold bg-amber-500/20 text-amber-300 border border-amber-500/40 uppercase tracking-wider">
+              <span class="text-[10px] px-2 py-0.5 rounded-full font-bold bg-amber-500/20 text-amber-300 border border-amber-500/40 uppercase tracking-wider shrink-0">
                 Daily Timeline
               </span>
             </div>
-            <span class="text-xs text-zinc-400 mt-0.5 block">Log meals, macronutrients, subjective stress check-ins, and view monthly activity timeline.</span>
+            <span class="text-xs text-zinc-400 mt-0.5 block break-words">Log meals, macronutrients, subjective stress check-ins, and view monthly activity timeline.</span>
           </div>
         </div>
 
         <a 
           href="/journal" 
-          class="px-3.5 py-1.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-zinc-950 font-black text-xs flex items-center gap-1.5 transition-all shadow-md shadow-amber-500/30 shrink-0"
+          class="px-3.5 py-1.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-zinc-950 font-black text-xs flex items-center gap-1.5 transition-all shadow-md shadow-amber-500/30 shrink-0 self-end sm:self-center"
         >
           <span>Journal</span>
           <ChevronRight class="w-3.5 h-3.5" />
@@ -408,14 +408,14 @@
 
           <div class="space-y-2">
             {#each activities.slice(0, 3) as act (act.id)}
-              <div class="bg-zinc-900/90 border border-zinc-800 hover:border-emerald-500/40 rounded-2xl p-3.5 flex items-center justify-between transition-all">
-                <div class="flex items-center gap-3">
-                  <div class="w-9 h-9 rounded-xl bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 flex items-center justify-center font-bold text-sm">
+              <div class="bg-zinc-900/90 border border-zinc-800 hover:border-emerald-500/40 rounded-2xl p-3.5 flex items-center justify-between gap-3 transition-all">
+                <div class="flex items-center gap-3 min-w-0 flex-1">
+                  <div class="w-9 h-9 rounded-xl bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 flex items-center justify-center font-bold text-sm shrink-0">
                     {act.activity_type.toLowerCase().includes('run') ? '🏃' : act.activity_type.toLowerCase().includes('cyc') || act.activity_type.toLowerCase().includes('bike') ? '🚴' : act.activity_type.toLowerCase().includes('walk') ? '🚶' : '⚡'}
                   </div>
-                  <div>
-                    <h4 class="text-sm font-bold text-zinc-200">{act.title || act.activity_type}</h4>
-                    <div class="flex items-center gap-3 text-xs text-zinc-400 mt-0.5">
+                  <div class="min-w-0 flex-1">
+                    <h4 class="text-sm font-bold text-zinc-200 truncate">{act.title || act.activity_type}</h4>
+                    <div class="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-zinc-400 mt-0.5">
                       <span>{act.start_time.substring(0, 16)}</span>
                       {#if act.distance_meters > 0}
                         <span>• {(act.distance_meters / 1000).toFixed(2)} km</span>
@@ -425,7 +425,7 @@
                   </div>
                 </div>
 
-                <div class="flex items-center gap-3 text-right">
+                <div class="flex items-center gap-3 text-right shrink-0">
                   <div>
                     <span class="text-xs font-bold text-amber-400 flex items-center gap-1 justify-end">
                       <Flame class="w-3 h-3" /> {act.calories} kcal

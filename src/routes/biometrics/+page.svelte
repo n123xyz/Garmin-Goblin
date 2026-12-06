@@ -1,18 +1,18 @@
 <script lang="ts">
   import { onMount } from 'svelte';
+  import { invoke } from '@tauri-apps/api/core';
   import {
     biometricsState,
     loadLatestBiometrics,
     loadBiometricsHistory,
-    loadActivities
+    loadActivities,
+    loadGpsTracks
   } from '$lib/state/biometrics.svelte';
   import { loadGoblinProfile } from '$lib/state/goblin.svelte';
   import MedGemmaCard from '$lib/components/MedGemmaCard.svelte';
   import BiometricGauge from '$lib/components/BiometricGauge.svelte';
   import LeafletMap from '$lib/components/LeafletMap.svelte';
-  import EnvironmentalCard from '$lib/components/EnvironmentalCard.svelte';
   import GarminDeviceCard from '$lib/components/GarminDeviceCard.svelte';
-  import { invoke } from '@tauri-apps/api/core';
   import {
     Activity,
     Moon,
@@ -22,12 +22,9 @@
     ShieldCheck,
     Compass,
     Dumbbell,
-    CloudSun,
     RefreshCw,
     PlusCircle,
     CheckCircle2,
-    Wind,
-    Droplets,
     Map,
     Radio,
     ShieldAlert,
@@ -37,32 +34,11 @@
     ChevronRight
   } from 'lucide-svelte';
   import toast from 'svelte-french-toast';
-  import type { GarminActivity, AirQualityData } from '$lib/types/garmin';
+  import type { GarminActivity, GarminBiometrics } from '$lib/types/garmin';
 
-  let isSyncingWeather = $state(false);
   let isSyncingActivity = $state(false);
   let showLogModal = $state(false);
   let privacyCloak = $state(true);
-
-  // Weather & Environmental state
-  let weatherLocation = $state('Goblin Mountain Cavern');
-  let weatherTemp = $state(18);
-  let weatherCondition = $state(1); // 1 = Partly Cloudy
-  let weatherWind = $state(4.5);
-  let weatherHumidity = $state(55);
-
-  let liveEnvData = $state<Partial<AirQualityData>>({
-    aqi: 34,
-    category: 'Good',
-    pm2_5: 8.2,
-    pm10: 14.5,
-    temp_c: 18.5,
-    humidity_percent: 55,
-    heat_index_c: 18.8,
-    location: 'Goblin Mountain Cavern & Trails',
-    environmental_strain_score: 14,
-    goblin_weather_comment: 'GRAH! Crisp mountain air detected! Perfect conditions to crush a 10K dungeon sprint!'
-  });
 
   // Quick activity log state
   let newActType = $state('Run');
@@ -74,11 +50,76 @@
   let newActMaxHr = $state(174);
 
   let selectedDate = $state<string | null>(null);
+  let selectedTrackId = $state<string>('');
+
+  function viewTrackOnMap(trackId: string) {
+    selectedTrackId = trackId;
+    biometricsState.selectedTrackId = trackId;
+    const el = document.getElementById('leaflet-map-view');
+    if (el) {
+      el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }
+  }
 
   let history = $derived(biometricsState.history);
   let activities = $derived(biometricsState.activities);
+
+  function formatDateTitle(dateStr?: string | null): string {
+    if (!dateStr) return 'Today';
+    const parts = dateStr.split('-');
+    if (parts.length === 3) {
+      const year = parseInt(parts[0], 10);
+      const month = parseInt(parts[1], 10) - 1;
+      const day = parseInt(parts[2], 10);
+      const d = new Date(year, month, day);
+      if (!isNaN(d.getTime())) {
+        return d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+      }
+    }
+    return dateStr;
+  }
+
+  function formatWeekday(dateStr?: string | null): string {
+    if (!dateStr) return '';
+    const parts = dateStr.split('-');
+    if (parts.length === 3) {
+      const year = parseInt(parts[0], 10);
+      const month = parseInt(parts[1], 10) - 1;
+      const day = parseInt(parts[2], 10);
+      const d = new Date(year, month, day);
+      if (!isNaN(d.getTime())) {
+        return d.toLocaleDateString(undefined, { weekday: 'short' });
+      }
+    }
+    return '';
+  }
+
+  // Deduplicated & strictly descending (latest first) historical days
+  let timelineDays = $derived.by(() => {
+    const dayMap: Record<string, GarminBiometrics> = {};
+    for (const h of biometricsState.history) {
+      if (h.date) {
+        dayMap[h.date] = h;
+      }
+    }
+    if (biometricsState.current && biometricsState.current.date) {
+      const cur = biometricsState.current;
+      const existing = dayMap[cur.date];
+      if (!existing || (cur.steps ?? 0) >= (existing.steps ?? 0)) {
+        dayMap[cur.date] = cur;
+      }
+    }
+    const list: GarminBiometrics[] = Object.values(dayMap).sort((a, b) => b.date.localeCompare(a.date));
+    return list;
+  });
+
   let activeBio = $derived.by(() => {
-    const raw = selectedDate ? (history.find(h => h.date === selectedDate) || biometricsState.current) : biometricsState.current;
+    let raw: GarminBiometrics | null = null;
+    if (selectedDate) {
+      raw = timelineDays.find(h => h.date === selectedDate) || biometricsState.current;
+    } else {
+      raw = timelineDays[0] || biometricsState.current;
+    }
     if (!raw) return null;
     const cur = biometricsState.current;
     return {
@@ -99,52 +140,10 @@
 
   onMount(async () => {
     await loadLatestBiometrics();
-    await loadBiometricsHistory(14);
+    await loadBiometricsHistory(30);
     await loadActivities(10);
-    // Automatically fetch live environmental weather in background
-    await fetchLiveWeather();
+    await loadGpsTracks();
   });
-
-  async function fetchLiveWeather() {
-    isSyncingWeather = true;
-    try {
-      // Default to regional center coordinates with privacy cloaking
-      const lat = 37.7749;
-      const lon = -122.4194;
-
-      const packet: any = await invoke('fetch_live_garmin_weather', {
-        lat,
-        lon,
-        locationName: weatherLocation,
-        privacyCloak
-      });
-
-      if (packet) {
-        weatherTemp = Math.round(packet.temp_c);
-        weatherCondition = packet.condition;
-        if (packet.aqi) {
-          liveEnvData = {
-            aqi: packet.aqi,
-            category: packet.aqi <= 50 ? 'Good' : packet.aqi <= 100 ? 'Moderate' : 'Unhealthy',
-            pm2_5: packet.pm2_5 || 8.2,
-            pm10: packet.pm10 || 14.5,
-            temp_c: packet.temp_c,
-            humidity_percent: weatherHumidity,
-            heat_index_c: packet.temp_c,
-            location: weatherLocation,
-            environmental_strain_score: Math.min(100, Math.round(packet.aqi / 2)),
-            goblin_weather_comment: packet.aqi <= 50
-              ? 'GRAH! Prime atmospheric conditions! Zero respiratory penalty on outdoor tracks!'
-              : 'Heat and particulate strain elevated! MedGemma advises shorter interval sprints.'
-          };
-        }
-      }
-    } catch (e) {
-      console.warn('Live weather fallback:', e);
-    } finally {
-      isSyncingWeather = false;
-    }
-  }
 
   async function handleLogActivity() {
     isSyncingActivity = true;
@@ -185,16 +184,16 @@
   let awakePercent = $derived(totalSleepSec > 0 ? Math.round(((bio?.sleep_awake_sec || 0) / totalSleepSec) * 100) : 0);
 </script>
 
-<div class="max-w-6xl mx-auto p-4 md:p-6 w-full space-y-6">
+<div class="max-w-6xl mx-auto p-4 md:p-6 w-full max-w-full overflow-x-hidden space-y-6">
   <!-- Header -->
   <div class="flex flex-col md:flex-row md:items-center justify-between gap-3 border-b border-zinc-800 pb-4">
     <div>
       <h1 class="text-2xl md:text-3xl font-black text-zinc-100 flex items-center gap-2.5">
-        <Activity class="w-7 h-7 text-emerald-400" />
-        Garmin Biometrics, GPS & Environment
+        <Activity class="w-7 h-7 text-emerald-400 shrink-0" />
+        <span>Garmin Biometrics & GPS Route Tracking</span>
       </h1>
       <p class="text-xs md:text-sm text-zinc-400 mt-1">
-        Multi-activity synchronization, native FIT parser ingestion, Leaflet GPS route mapping, and environmental strain.
+        Multi-activity synchronization, native FIT parser ingestion, and Leaflet GPS route mapping.
       </p>
     </div>
 
@@ -216,7 +215,7 @@
         <History class="w-5 h-5 text-emerald-400" />
         <h3 class="text-base font-bold text-zinc-100">Historical Biometrics & Timeline Explorer</h3>
       </div>
-      {#if selectedDate}
+      {#if selectedDate && selectedDate !== timelineDays[0]?.date}
         <button
           onclick={() => selectedDate = null}
           class="text-xs px-3 py-1 rounded-xl font-bold bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-300 border border-emerald-500/40 flex items-center gap-1.5 self-start cursor-pointer transition-colors"
@@ -227,28 +226,38 @@
       {/if}
     </div>
 
-    <!-- Horizontal Day Scroller -->
-    {#if history && history.length > 0}
-      <div class="flex items-center gap-2 overflow-x-auto pb-2 scrollbar-thin scrollbar-thumb-zinc-700">
-        <button
-          onclick={() => selectedDate = null}
-          class="px-3.5 py-2 rounded-2xl border text-xs font-bold shrink-0 transition-all flex flex-col items-start gap-0.5 cursor-pointer {selectedDate === null ? 'bg-emerald-500/20 border-emerald-500/50 text-emerald-300 shadow-md shadow-emerald-500/10' : 'bg-zinc-950/60 border-zinc-800/80 text-zinc-400 hover:border-zinc-700 hover:text-zinc-200'}"
-        >
-          <span class="text-[10px] uppercase font-mono tracking-wider text-emerald-400">Latest / Today</span>
-          <span class="text-xs font-mono font-black">{biometricsState.current?.date || 'Today'}</span>
-          <span class="text-[10px] text-zinc-400 font-mono">{(biometricsState.current?.steps || 0).toLocaleString()} steps</span>
-        </button>
-
-        {#each history as h (h.id)}
+    <!-- Horizontal Day Scroller (Strictly Linear & Descending) -->
+    {#if timelineDays && timelineDays.length > 0}
+      <div class="flex items-center gap-2 overflow-x-auto pb-2 no-scrollbar">
+        {#each timelineDays as day, i (day.date || i)}
+          {@const isSelected = (selectedDate === day.date) || (selectedDate === null && i === 0)}
+          {@const isLatest = (i === 0)}
           <button
-            onclick={() => selectedDate = h.date}
-            class="px-3.5 py-2 rounded-2xl border text-xs font-bold shrink-0 transition-all flex flex-col items-start gap-0.5 cursor-pointer {selectedDate === h.date ? 'bg-emerald-500/20 border-emerald-500/50 text-emerald-300 shadow-md shadow-emerald-500/10' : 'bg-zinc-950/60 border-zinc-800/80 text-zinc-400 hover:border-zinc-700 hover:text-zinc-200'}"
+            onclick={() => selectedDate = (i === 0 ? null : day.date)}
+            class="px-3.5 py-2 rounded-2xl border text-xs font-bold shrink-0 transition-all flex flex-col items-start gap-0.5 cursor-pointer {isSelected ? 'bg-emerald-500/20 border-emerald-500/50 text-emerald-300 shadow-md shadow-emerald-500/10' : 'bg-zinc-950/60 border-zinc-800/80 text-zinc-400 hover:border-zinc-700 hover:text-zinc-200'}"
           >
-            <span class="text-[10px] uppercase font-mono tracking-wider {selectedDate === h.date ? 'text-emerald-400' : 'text-zinc-500'}">
-              {h.date === biometricsState.current?.date ? 'Today' : h.date}
+            <div class="flex items-center gap-1.5">
+              {#if isLatest}
+                <span class="text-[10px] uppercase font-mono font-black text-emerald-400">Latest</span>
+              {:else if formatWeekday(day.date)}
+                <span class="text-[10px] uppercase font-mono text-zinc-500">{formatWeekday(day.date)}</span>
+              {/if}
+              <span class="text-[10px] uppercase font-mono tracking-wider {isSelected ? 'text-emerald-400 font-bold' : 'text-zinc-400'}">
+                {formatDateTitle(day.date)}
+              </span>
+            </div>
+            <span class="text-xs font-mono font-black text-zinc-200">{day.steps > 0 ? `${day.steps.toLocaleString()} steps` : '0 steps'}</span>
+            <span class="text-[10px] text-zinc-500 font-mono">
+              {#if day.resting_hr > 0}
+                {day.resting_hr} bpm rhr
+              {:else if day.sleep_score > 0}
+                Sleep: {day.sleep_score}
+              {:else if day.body_battery > 0}
+                Battery: {day.body_battery}%
+              {:else}
+                Synced
+              {/if}
             </span>
-            <span class="text-xs font-mono font-black text-zinc-200">{h.steps > 0 ? `${h.steps.toLocaleString()} steps` : 'Biometrics'}</span>
-            <span class="text-[10px] text-zinc-500 font-mono">{h.resting_hr > 0 ? `${h.resting_hr} bpm rhr` : (h.sleep_score > 0 ? `Sleep: ${h.sleep_score}` : 'Synced')}</span>
           </button>
         {/each}
       </div>
@@ -262,10 +271,10 @@
         <Calendar class="w-4 h-4 text-emerald-400" />
         <span class="text-xs text-zinc-400 font-medium">Viewing Partition:</span>
         <span class="text-xs font-black font-mono text-emerald-300 bg-emerald-500/10 border border-emerald-500/30 px-2 py-0.5 rounded-lg">
-          {bio?.date || 'Today'}
+          {bio?.date ? `${formatDateTitle(bio.date)} (${bio.date})` : 'Today'}
         </span>
       </div>
-      <div class="flex items-center gap-4 text-xs font-mono text-zinc-400">
+      <div class="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs font-mono text-zinc-400">
         <span>Steps: <strong class="text-zinc-200">{(bio?.steps || 0).toLocaleString()}</strong></span>
         <span>Resting HR: <strong class="text-rose-300">{bio?.resting_hr ? `${bio.resting_hr} bpm` : 'N/A'}</strong></span>
         <span>Sleep: <strong class="text-indigo-300">{bio?.sleep_score ? `${bio.sleep_score}/100` : 'N/A'}</strong></span>
@@ -418,10 +427,9 @@
   </div>
 
   <!-- Interactive Leaflet GPS Activity Route Visualizer with Privacy Cloaking -->
-  <LeafletMap />
+  <LeafletMap tracks={biometricsState.gpsTracks} {selectedTrackId} />
 
-  <!-- Environmental & Air Quality Telemetry -->
-  <EnvironmentalCard data={liveEnvData} />
+
 
   <!-- Synced Garmin Activity History -->
   <div class="bg-zinc-900/90 border border-zinc-800 rounded-3xl p-5 md:p-6 shadow-xl space-y-4">
@@ -486,12 +494,27 @@
     {:else}
       <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
         {#each activities as act (act.id)}
-          <div class="bg-zinc-950/80 border border-zinc-800/80 rounded-2xl p-4 space-y-2 hover:border-zinc-700 transition-colors">
-            <div class="flex items-center justify-between">
+          {@const hasGpsTrack = act.has_gps || biometricsState.gpsTracks.some(t => t.id === act.id.toString())}
+          <div
+            class="bg-zinc-950/80 border rounded-2xl p-4 space-y-2 transition-all {selectedTrackId === act.id.toString() ? 'border-emerald-500/80 shadow-[0_0_15px_rgba(16,185,129,0.15)] ring-1 ring-emerald-500/50' : 'border-zinc-800/80 hover:border-zinc-700'}"
+          >
+            <div class="flex items-center justify-between gap-2">
               <span class="text-xs px-2.5 py-0.5 rounded-full font-bold uppercase tracking-wider bg-amber-500/20 text-amber-300 border border-amber-500/30">
                 {act.activity_type}
               </span>
-              <span class="text-xs text-zinc-500 font-mono">{act.start_time.split(' ')[0]}</span>
+              <div class="flex items-center gap-1.5">
+                {#if hasGpsTrack}
+                  <button
+                    onclick={() => viewTrackOnMap(act.id.toString())}
+                    class="text-[10px] px-2 py-0.5 rounded-lg font-bold bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 hover:bg-emerald-500/30 flex items-center gap-1 cursor-pointer transition-colors"
+                    title="View route on Leaflet Map"
+                  >
+                    <Map class="w-3 h-3 text-emerald-400" />
+                    <span>GPS Route</span>
+                  </button>
+                {/if}
+                <span class="text-xs text-zinc-500 font-mono">{act.start_time.split(' ')[0]}</span>
+              </div>
             </div>
 
             <h4 class="text-sm font-bold text-zinc-200">{act.title}</h4>
@@ -517,7 +540,7 @@
   </div>
 
   <!-- Multi-Day Biometrics Trends Ledger -->
-  {#if history && history.length > 0}
+  {#if timelineDays && timelineDays.length > 0}
     <div class="bg-zinc-900/90 border border-zinc-800 rounded-3xl p-5 md:p-6 shadow-xl space-y-4">
       <div class="flex items-center justify-between border-b border-zinc-800/80 pb-3">
         <div class="flex items-center gap-2">
@@ -525,7 +548,7 @@
           <h3 class="text-base font-bold text-zinc-100">Multi-Day Biometrics Trends</h3>
         </div>
         <span class="text-xs px-2.5 py-0.5 rounded-full font-bold bg-zinc-800 text-zinc-300">
-          {history.length} Daily Partitions Synced
+          {timelineDays.length} Daily Partitions Synced
         </span>
       </div>
 
@@ -544,13 +567,15 @@
             </tr>
           </thead>
           <tbody class="divide-y divide-zinc-800/50">
-            {#each history as item (item.id)}
-              <tr class="hover:bg-zinc-800/30 transition-colors {selectedDate === item.date ? 'bg-emerald-500/10' : ''}">
+            {#each timelineDays as item, i (item.date || i)}
+              {@const isSelected = (selectedDate === item.date) || (selectedDate === null && i === 0)}
+              <tr class="hover:bg-zinc-800/30 transition-colors {isSelected ? 'bg-emerald-500/10' : ''}">
                 <td class="py-3 font-bold text-zinc-200 flex items-center gap-1.5">
-                  {#if item.date === biometricsState.current?.date}
+                  {#if i === 0}
                     <span class="w-1.5 h-1.5 rounded-full bg-emerald-400"></span>
                   {/if}
-                  <span>{item.date}</span>
+                  <span>{formatDateTitle(item.date)}</span>
+                  <span class="text-[10px] text-zinc-500 font-normal">({item.date})</span>
                 </td>
                 <td class="py-3">
                   <div class="flex items-center gap-2">
@@ -584,10 +609,10 @@
                 <td class="py-3 text-amber-400 font-bold">{item.total_calories > 0 ? `${item.total_calories} kcal` : '—'}</td>
                 <td class="py-3 text-right">
                   <button
-                    onclick={() => selectedDate = item.date}
-                    class="text-[11px] px-2.5 py-1 rounded-lg border transition-colors cursor-pointer {selectedDate === item.date ? 'bg-emerald-500 text-zinc-950 font-black border-emerald-400' : 'bg-zinc-800 hover:bg-zinc-700 text-zinc-300 border-zinc-700'}"
+                    onclick={() => selectedDate = (i === 0 ? null : item.date)}
+                    class="text-[11px] px-2.5 py-1 rounded-lg border transition-colors cursor-pointer {isSelected ? 'bg-emerald-500 text-zinc-950 font-black border-emerald-400' : 'bg-zinc-800 hover:bg-zinc-700 text-zinc-300 border-zinc-700'}"
                   >
-                    {selectedDate === item.date ? 'Viewing' : 'Inspect'}
+                    {isSelected ? 'Viewing' : 'Inspect'}
                   </button>
                 </td>
               </tr>

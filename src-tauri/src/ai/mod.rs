@@ -104,6 +104,22 @@ pub trait LlmProvider: Send + Sync {
         biometrics: GarminBiometrics,
         history_bio: Vec<GarminBiometrics>,
     ) -> Result<crate::services::therapy::CbtReframeResult, String>;
+
+    async fn generate_receipt_analysis(
+        &self,
+        image_uri: Option<String>,
+        user_notes: Option<String>,
+        audio_base64: Option<String>,
+    ) -> Result<crate::services::finance::ReceiptAnalysisResponse, String>;
+
+    async fn generate_financial_stress_reframe(
+        &self,
+        situation: String,
+        automatic_thought: String,
+        category: String,
+        biometrics: GarminBiometrics,
+        history_bio: Vec<GarminBiometrics>,
+    ) -> Result<crate::services::finance::FinancialReframeResult, String>;
 }
 
 pub fn build_goblin_chat_system_prompt(
@@ -358,8 +374,10 @@ pub fn summarize_biometrics_history(history: &[GarminBiometrics], latest: &Garmi
         latest.hrv_rmssd
     };
 
-    let first_date = history.first().map(|b| b.date.as_str()).unwrap_or(&latest.date);
-    let last_date = history.last().map(|b| b.date.as_str()).unwrap_or(&latest.date);
+    let mut dates: Vec<&str> = history.iter().map(|b| b.date.as_str()).collect();
+    dates.sort();
+    let first_date = dates.first().copied().unwrap_or(&latest.date);
+    let last_date = dates.last().copied().unwrap_or(&latest.date);
 
     format!(
         "- Synced History Window: {} to {} ({} synced records logged)\n\
@@ -439,4 +457,106 @@ pub fn build_cbt_reframe_prompt(
         history_summary = history_summary
     )
 }
+
+pub fn build_receipt_ocr_prompt(user_notes: Option<&str>, has_image: bool, has_audio: bool) -> String {
+    let clean_notes = user_notes.map(|n| n.trim()).unwrap_or("");
+
+    let mut instructions = String::new();
+    if has_image && has_audio {
+        instructions.push_str("Examine the attached image of the receipt/bill/invoice and listen to the user's voice description.\n");
+    } else if has_image {
+        instructions.push_str("Visually examine the attached receipt, bill, invoice, or check image using OCR and item extraction.\n");
+    } else if has_audio {
+        instructions.push_str("Listen to the spoken voice note in the attached audio clip describing this financial expense or bill.\n");
+    } else {
+        instructions.push_str("Analyze the expense, bill, or receipt transaction described by the user.\n");
+    }
+
+    if !clean_notes.is_empty() {
+        instructions.push_str(&format!("User written notes: \"{}\".\n", clean_notes));
+    }
+
+    let detected_type = if has_image { "Receipt / Bill Photo" } else if has_audio { "Voice Expense Note" } else { "Text Expense Entry" };
+
+    format!(
+        "{instructions}Extract the merchant or vendor name, transaction date (YYYY-MM-DD), line items with individual prices, subtotal, tax, tip, and total amount.\n\
+         Classify this transaction into EXACTLY ONE standard category from this list: [\"rent\", \"utilities\", \"eating_out\", \"groceries\", \"transport\", \"entertainment\", \"healthcare\", \"other\"].\n\n\
+         FINANCIAL & CATEGORIZATION DIRECTIVES:\n\
+         1. Category classification:\n\
+            - Rent, apartment lease, mortgage, landlord, housing fees -> \"rent\"\n\
+            - Electricity, power, water, gas, internet, trash, sewage, electric utility -> \"utilities\"\n\
+            - Restaurants, cafes, coffee shops, bars, takeout, fast food, food delivery -> \"eating_out\"\n\
+            - Supermarkets, food markets, grocery stores -> \"groceries\"\n\
+            - Gas stations, public transit, uber, lyft, train, bus, parking, toll -> \"transport\"\n\
+            - Movies, games, concerts, hobbies, books, recreation -> \"entertainment\"\n\
+            - Pharmacy, doctor, clinic, dental, therapy, vitamins -> \"healthcare\"\n\
+            - Everything else -> \"other\"\n\
+         2. Estimate the stress_impact_level from 1 to 5 (1 = routine/calm/planned, 3 = moderate cost, 5 = heavy financial burden / unexpected impulse).\n\
+         3. Provide a witty, funny, tough-love in-character goblin comment reacting to this expenditure as the cavern hoard guardian.\n\
+         4. Award 50 goblin XP and 15 goblin gold for recording this expense.\n\n\
+         Respond with ONLY a single valid JSON object in this exact schema (replace with the extracted values):\n\
+         {{\n\
+           \"detected_type\": \"{detected_type}\",\n\
+           \"merchant\": \"Name of vendor/merchant\",\n\
+           \"date\": \"YYYY-MM-DD\",\n\
+           \"category\": \"rent|utilities|eating_out|groceries|transport|entertainment|healthcare|other\",\n\
+           \"items\": [\n\
+             {{\"name\": \"Item 1 description\", \"price\": 0.0, \"quantity\": 1}}\n\
+           ],\n\
+           \"subtotal\": 0.0,\n\
+           \"tax\": 0.0,\n\
+           \"tip\": 0.0,\n\
+           \"total_amount\": 0.0,\n\
+           \"confidence_score\": 0.95,\n\
+           \"financial_assessment\": \"Pragmatic financial summary of this expenditure and budget impact\",\n\
+           \"stress_impact_level\": 3,\n\
+           \"goblin_comment\": \"Witty in-character goblin treasury reaction to this purchase\",\n\
+           \"goblin_xp_awarded\": 50,\n\
+           \"goblin_gold_awarded\": 15\n\
+         }}\n\
+         Fill in real values. If items cannot be individually resolved, provide the merchant name and total in one item. Output ONLY valid JSON.",
+        instructions = instructions,
+        detected_type = detected_type
+    )
+}
+
+pub fn build_financial_reframe_prompt(
+    situation: &str,
+    automatic_thought: &str,
+    category: &str,
+    bio: &GarminBiometrics,
+    history_bio: &[GarminBiometrics],
+) -> String {
+    let history_summary = summarize_biometrics_history(history_bio, bio);
+
+    format!(
+        "You are an expert financial wellness coach, CBT psychologist, and the tough-love yet deeply caring Cavern Treasury Goblin Guardian.\n\
+         The user is experiencing financial anxiety or stress related to money and budgeting.\n\n\
+         TRIGGER / SITUATION: \"{situation}\"\n\
+         EXPENSE CATEGORY: \"{category}\"\n\
+         AUTOMATIC DISTRESSING THOUGHT: \"{automatic_thought}\"\n\
+         USER'S SOMATIC STRESS & RECOVERY STATE:\n{history_summary}\n\n\
+         TASK:\n\
+         1. Provide a grounded, realistic, and psychologically sound cognitive reframe that counters catastrophizing, guilt, or scarcity panic.\n\
+         2. Give 2-3 specific, realistic, actionable budget micro-steps the user can take right now to regain financial control.\n\
+         3. Provide goblin treasury advice: warm, humorous, characterful cavern encouragement acknowledging their physiological stress.\n\
+         4. Suggest a somatic calming cue to release physiological tension (e.g. 3 deep diaphragmatic breaths, dropping jaw and shoulders).\n\n\
+         Respond STRICTLY in this JSON format:\n\
+         {{\n\
+           \"reframed_thought\": \"A balanced, compassionate, and realistic alternative perspective on this money situation...\",\n\
+           \"actionable_budget_steps\": [\n\
+             \"Step 1: Concrete immediate financial action...\",\n\
+             \"Step 2: Practical adjustment or tracking step...\"\n\
+           ],\n\
+           \"goblin_advice\": \"Humorous, empowering cavern guardian advice...\",\n\
+           \"somatic_calming_tip\": \"A 30-second physical reset to lower autonomic heart rate and stress...\"\n\
+         }}\n\
+         Output ONLY valid JSON.",
+        situation = situation.trim(),
+        category = category.trim(),
+        automatic_thought = automatic_thought.trim(),
+        history_summary = history_summary
+    )
+}
+
 

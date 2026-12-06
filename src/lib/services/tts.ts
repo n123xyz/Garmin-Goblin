@@ -5,6 +5,17 @@ export let ttsAudioContext: AudioContext | null = null;
 export let ttsPlaybackRate: number = 1.0;
 let currentSourceNode: AudioBufferSourceNode | null = null;
 let activeSessionId = 0;
+let isSpeakingState = false;
+
+/**
+ * Returns true if TTS audio is currently synthesizing or playing (SuperTonic or Web Speech)
+ */
+export function isTTSSpeaking(): boolean {
+  if (typeof window !== 'undefined' && 'speechSynthesis' in window && window.speechSynthesis.speaking) {
+    return true;
+  }
+  return isSpeakingState || currentSourceNode !== null;
+}
 
 /**
  * Initialize or resume the shared Web Audio Context
@@ -113,6 +124,7 @@ export function playZenChime(): void {
  */
 export function stopSpeech(): void {
   activeSessionId++; // Invalidate any running sequence loop
+  isSpeakingState = false;
 
   try {
     if (currentSourceNode) {
@@ -151,109 +163,130 @@ export async function speakGuidance(
   const chunks = chunkSentences(sanitized, lang);
   if (chunks.length === 0) return;
 
-  // 1. Try SuperTonic Neural TTS for each chunk
-  let supertonicSuccess = true;
-  for (const chunk of chunks) {
-    if (sessionId !== activeSessionId) return; // User stopped/skipped
+  isSpeakingState = true;
 
-    try {
-      let res: any;
+  try {
+    // 1. Try SuperTonic Neural TTS for each chunk
+    let supertonicSuccess = true;
+    for (const chunk of chunks) {
+      if (sessionId !== activeSessionId) return; // User stopped/skipped
+
       try {
-        res = await invoke('generate_supertonic_tts', {
-          text: chunk,
-          lang,
-          speed,
-          steps: 4,
-          voice_style: voiceStyle,
-        });
-      } catch (rootErr) {
-        // Fallback to plugin syntax if direct command fails
-        res = await invoke('plugin:supertonic|generate_supertonic_tts', {
-          payload: {
+        let res: any;
+        try {
+          res = await invoke('generate_supertonic_tts', {
             text: chunk,
             lang,
             speed,
             steps: 4,
-            voiceStyle,
-          },
-        });
-      }
-
-      const audioBytesArray = res?.audioBytes || res?.audio_bytes;
-      const sampleRate = res?.sampleRate || res?.sample_rate || 24000;
-
-      if (audioBytesArray && audioBytesArray.length > 0) {
-        const ctx = getAudioContext();
-        const rawBytes = new Uint8Array(audioBytesArray);
-        const numSamples = Math.floor(rawBytes.byteLength / 2);
-        
-        const audioBuffer = ctx.createBuffer(1, numSamples, sampleRate);
-        const channelData = audioBuffer.getChannelData(0);
-        const dataView = new DataView(rawBytes.buffer, rawBytes.byteOffset, rawBytes.byteLength);
-
-        for (let i = 0; i < numSamples; i++) {
-          const sample16 = dataView.getInt16(i * 2, true); // little-endian
-          channelData[i] = sample16 / 32768.0;
+            voice_style: voiceStyle,
+          });
+        } catch (rootErr) {
+          // Fallback to plugin syntax if direct command fails
+          res = await invoke('plugin:supertonic|generate_supertonic_tts', {
+            payload: {
+              text: chunk,
+              lang,
+              speed,
+              steps: 4,
+              voiceStyle,
+            },
+          });
         }
 
-        if (sessionId !== activeSessionId) return;
+        const audioBytesArray = res?.audioBytes || res?.audio_bytes;
+        const sampleRate = res?.sampleRate || res?.sample_rate || 24000;
 
-        const source = ctx.createBufferSource();
-        source.buffer = audioBuffer;
-        source.playbackRate.value = speed;
-        source.connect(ctx.destination);
-        currentSourceNode = source;
+        if (audioBytesArray && audioBytesArray.length > 0) {
+          const ctx = getAudioContext();
+          const rawBytes = new Uint8Array(audioBytesArray);
+          const numSamples = Math.floor(rawBytes.byteLength / 2);
+          
+          const audioBuffer = ctx.createBuffer(1, numSamples, sampleRate);
+          const channelData = audioBuffer.getChannelData(0);
+          const dataView = new DataView(rawBytes.buffer, rawBytes.byteOffset, rawBytes.byteLength);
 
-        await new Promise<void>((resolve) => {
-          source.onended = () => {
-            if (currentSourceNode === source) {
-              currentSourceNode = null;
-            }
-            resolve();
-          };
-          source.start();
-        });
-      } else {
+          for (let i = 0; i < numSamples; i++) {
+            const sample16 = dataView.getInt16(i * 2, true); // little-endian
+            channelData[i] = sample16 / 32768.0;
+          }
+
+          if (sessionId !== activeSessionId) return;
+
+          const source = ctx.createBufferSource();
+          source.buffer = audioBuffer;
+          source.playbackRate.value = speed;
+          source.connect(ctx.destination);
+          currentSourceNode = source;
+
+          await new Promise<void>((resolve) => {
+            source.onended = () => {
+              if (currentSourceNode === source) {
+                currentSourceNode = null;
+              }
+              resolve();
+            };
+            source.start();
+          });
+        } else {
+          supertonicSuccess = false;
+          break;
+        }
+      } catch (err) {
+        console.warn('[SuperTonic TTS] Inference failed or model downloading, falling back to Web Speech:', err);
         supertonicSuccess = false;
         break;
       }
-    } catch (err) {
-      console.warn('[SuperTonic TTS] Inference failed or model downloading, falling back to Web Speech:', err);
-      supertonicSuccess = false;
-      break;
+    }
+
+    if (supertonicSuccess) return;
+
+    // 2. Web Speech API Fallback
+    if (sessionId !== activeSessionId) return;
+    await new Promise<void>((resolve) => {
+      if (typeof window === 'undefined' || !('speechSynthesis' in window)) {
+        resolve();
+        return;
+      }
+
+      const utterance = new SpeechSynthesisUtterance(sanitized);
+      utterance.rate = Math.max(0.8, Math.min(1.2, speed * 0.95));
+      utterance.pitch = 1.0;
+
+      const voices = window.speechSynthesis.getVoices();
+      if (voices && voices.length > 0) {
+        const preferred =
+          voices.find(
+            (v) =>
+              v.lang.startsWith('en') &&
+              (v.name.includes('Natural') || v.name.includes('Google') || v.name.includes('Samantha') || v.name.includes('Female'))
+          ) || voices.find((v) => v.lang.startsWith('en'));
+        if (preferred) {
+          utterance.voice = preferred;
+        }
+      }
+
+      // Safety timeout: generous max duration based on word count
+      const wordCount = sanitized.split(/\s+/).length;
+      const timeoutMs = Math.max(4000, (wordCount / 1.5) * 1000 + 3000);
+      const timer = setTimeout(() => {
+        resolve();
+      }, timeoutMs);
+
+      utterance.onend = () => {
+        clearTimeout(timer);
+        resolve();
+      };
+      utterance.onerror = () => {
+        clearTimeout(timer);
+        resolve();
+      };
+
+      window.speechSynthesis.speak(utterance);
+    });
+  } finally {
+    if (sessionId === activeSessionId) {
+      isSpeakingState = false;
     }
   }
-
-  if (supertonicSuccess) return;
-
-  // 2. Web Speech API Fallback
-  if (sessionId !== activeSessionId) return;
-  return new Promise<void>((resolve) => {
-    if (typeof window === 'undefined' || !('speechSynthesis' in window)) {
-      resolve();
-      return;
-    }
-
-    const utterance = new SpeechSynthesisUtterance(sanitized);
-    utterance.rate = Math.max(0.8, Math.min(1.2, speed * 0.95));
-    utterance.pitch = 1.0;
-
-    const voices = window.speechSynthesis.getVoices();
-    if (voices && voices.length > 0) {
-      const preferred =
-        voices.find(
-          (v) =>
-            v.lang.startsWith('en') &&
-            (v.name.includes('Natural') || v.name.includes('Google') || v.name.includes('Samantha') || v.name.includes('Female'))
-        ) || voices.find((v) => v.lang.startsWith('en'));
-      if (preferred) {
-        utterance.voice = preferred;
-      }
-    }
-
-    utterance.onend = () => resolve();
-    utterance.onerror = () => resolve();
-
-    window.speechSynthesis.speak(utterance);
-  });
 }

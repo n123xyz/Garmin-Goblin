@@ -129,6 +129,7 @@ export const journalState = $state<{
   currentMonth: number;
   selectedDate: string;
   calendarData: CalendarMonthResponse | null;
+  daysByDate: Record<string, CalendarDaySummary>;
   selectedDaySummary: CalendarDaySummary | null;
   todaySummary: DailyNutritionSummary | null;
   todayEmotions: EmotionalLog[];
@@ -138,11 +139,31 @@ export const journalState = $state<{
   currentMonth: now.getMonth() + 1,
   selectedDate: initialDateStr,
   calendarData: null,
+  daysByDate: {},
   selectedDaySummary: null,
   todaySummary: null,
   todayEmotions: [],
   isLoading: false,
 });
+
+export async function loadCalendarRange(startDate: string, endDate: string): Promise<CalendarDaySummary[]> {
+  try {
+    const days: CalendarDaySummary[] = await invoke('get_calendar_range', {
+      startDate,
+      endDate,
+    });
+    for (const day of days) {
+      journalState.daysByDate[day.date] = day;
+    }
+    if (journalState.daysByDate[journalState.selectedDate]) {
+      journalState.selectedDaySummary = journalState.daysByDate[journalState.selectedDate];
+    }
+    return days;
+  } catch (err) {
+    console.error('Failed to load calendar range:', err);
+    return [];
+  }
+}
 
 export async function loadCalendarMonth(year?: number, month?: number): Promise<void> {
   const targetYear = year ?? journalState.currentYear;
@@ -158,18 +179,44 @@ export async function loadCalendarMonth(year?: number, month?: number): Promise<
     journalState.currentYear = targetYear;
     journalState.currentMonth = targetMonth;
 
-    // Update selected day summary if present
-    const day = res.days.find((d) => d.date === journalState.selectedDate);
-    if (day) {
-      journalState.selectedDaySummary = day;
-    } else if (res.days.length > 0) {
-      journalState.selectedDaySummary = res.days[0];
-      journalState.selectedDate = res.days[0].date;
+    for (const day of res.days) {
+      journalState.daysByDate[day.date] = day;
+    }
+
+    // Update selected day summary if present in daysByDate or res
+    if (journalState.daysByDate[journalState.selectedDate]) {
+      journalState.selectedDaySummary = journalState.daysByDate[journalState.selectedDate];
+    } else {
+      const day = res.days.find((d) => d.date === journalState.selectedDate);
+      if (day) {
+        journalState.selectedDaySummary = day;
+      }
     }
   } catch (err) {
     console.error('Failed to load calendar month:', err);
   } finally {
     journalState.isLoading = false;
+  }
+}
+
+export async function refreshDay(dateStr: string): Promise<void> {
+  try {
+    const days = await loadCalendarRange(dateStr, dateStr);
+    if (days.length > 0) {
+      const updated = days[0];
+      journalState.daysByDate[dateStr] = updated;
+      if (journalState.selectedDate === dateStr) {
+        journalState.selectedDaySummary = updated;
+      }
+      if (journalState.calendarData) {
+        const idx = journalState.calendarData.days.findIndex((d) => d.date === dateStr);
+        if (idx !== -1) {
+          journalState.calendarData.days[idx] = updated;
+        }
+      }
+    }
+  } catch (err) {
+    console.error('Failed to refresh day:', err);
   }
 }
 
@@ -202,6 +249,7 @@ export async function saveFoodLog(input: FoodLogInput): Promise<FoodLog | null> 
     const saved: FoodLog = await invoke('save_food_log', { log: input });
     toast.success('Food log saved!');
     await loadTodayNutrition(input.date);
+    await refreshDay(input.date);
     await loadCalendarMonth(journalState.currentYear, journalState.currentMonth);
     return saved;
   } catch (err) {
@@ -215,6 +263,7 @@ export async function deleteFoodLog(id: number, dateStr: string): Promise<boolea
     await invoke('delete_food_log', { id });
     toast.success('Food entry deleted');
     await loadTodayNutrition(dateStr);
+    await refreshDay(dateStr);
     await loadCalendarMonth(journalState.currentYear, journalState.currentMonth);
     return true;
   } catch (err) {
@@ -228,6 +277,7 @@ export async function saveEmotionalLog(input: EmotionalLogInput): Promise<Emotio
     const saved: EmotionalLog = await invoke('save_emotional_log', { log: input });
     toast.success('Emotional log recorded!');
     await loadEmotionalLogs(input.date);
+    await refreshDay(input.date);
     await loadCalendarMonth(journalState.currentYear, journalState.currentMonth);
     return saved;
   } catch (err) {
@@ -241,6 +291,7 @@ export async function deleteEmotionalLog(id: number, dateStr: string): Promise<b
     await invoke('delete_emotional_log', { id });
     toast.success('Emotional log removed');
     await loadEmotionalLogs(dateStr);
+    await refreshDay(dateStr);
     await loadCalendarMonth(journalState.currentYear, journalState.currentMonth);
     return true;
   } catch (err) {
@@ -251,11 +302,17 @@ export async function deleteEmotionalLog(id: number, dateStr: string): Promise<b
 
 export function setSelectedDate(dateStr: string): void {
   journalState.selectedDate = dateStr;
-  if (journalState.calendarData) {
+  if (journalState.daysByDate[dateStr]) {
+    journalState.selectedDaySummary = journalState.daysByDate[dateStr];
+  } else if (journalState.calendarData) {
     const match = journalState.calendarData.days.find((d) => d.date === dateStr);
     if (match) {
       journalState.selectedDaySummary = match;
+      journalState.daysByDate[dateStr] = match;
     }
+  } else {
+    // If not cached, load it in the background
+    loadCalendarRange(dateStr, dateStr);
   }
   loadTodayNutrition(dateStr);
   loadEmotionalLogs(dateStr);
