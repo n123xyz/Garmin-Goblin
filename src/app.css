@@ -2,46 +2,116 @@
 
 @layer base {
   :root {
-    --color-goblin-bg: #090d10;
-    --color-goblin-card: #11181c;
-    --color-goblin-emerald: #10b981;
-    --color-goblin-toxic: #34d399;
-    --color-goblin-gold: #f59e0b;
-    --color-goblin-crimson: #ef4444;
+    --cavern-bg: #070a0e;
+    --cavern-surface: #0e1319;
+    --cavern-elevated: #141c24;
+    --cavern-border: rgba(148, 173, 184, 0.12);
+    --cavern-border-strong: rgba(148, 173, 184, 0.22);
+    --color-goblin-bg: #070a0e;
+    --color-goblin-card: #0e1319;
+    --color-goblin-emerald: #2dd4a0;
+    --color-goblin-toxic: #5eead4;
+    --color-goblin-gold: #f5a623;
+    --color-goblin-crimson: #fb7185;
   }
 
   body {
-    background-color: #090d10;
-    color: #f3f4f6;
-    font-family: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+    background-color: var(--cavern-bg);
+    background-image:
+      radial-gradient(ellipse 65% 45% at 15% -5%, rgba(45, 212, 160, 0.08), transparent 60%),
+      radial-gradient(ellipse 55% 40% at 90% 0%, rgba(245, 166, 35, 0.06), transparent 55%),
+      radial-gradient(ellipse 50% 50% at 50% 105%, rgba(99, 102, 241, 0.06), transparent 60%);
+    background-attachment: fixed;
+    color: #eef2f0;
+    font-family: "Plus Jakarta Sans", ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
     user-select: none;
     -webkit-user-select: none;
     overflow-x: hidden;
   }
+
+  input, textarea, select, p, code, pre {
+    user-select: text;
+    -webkit-user-select: text;
+  }
 }
 
-/* Custom glow effects for Garmin Goblin HUD */
+.font-display {
+  font-family: "Fraunces", Georgia, "Times New Roman", serif;
+  letter-spacing: -0.02em;
+}
+
+.font-mono {
+  font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+}
+
+/* Tactile Carved-Obsidian Surfaces */
+.cavern-card {
+  background: linear-gradient(180deg, rgba(20, 28, 36, 0.88) 0%, rgba(12, 17, 23, 0.94) 100%);
+  border: 1px solid rgba(148, 173, 184, 0.13);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.06),
+    0 12px 32px -12px rgba(0, 0, 0, 0.65);
+  backdrop-filter: blur(14px);
+}
+
+.cavern-card-interactive {
+  background: linear-gradient(180deg, rgba(20, 28, 36, 0.88) 0%, rgba(12, 17, 23, 0.94) 100%);
+  border: 1px solid rgba(148, 173, 184, 0.13);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.06),
+    0 10px 28px -12px rgba(0, 0, 0, 0.6);
+  transition: transform 180ms cubic-bezier(0.22, 1, 0.36, 1), border-color 180ms ease, box-shadow 180ms ease, background 180ms ease;
+}
+
+.cavern-card-interactive:hover {
+  transform: translateY(-2px);
+  border-color: rgba(45, 212, 160, 0.3);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.1),
+    0 16px 36px -14px rgba(0, 0, 0, 0.75),
+    0 0 24px -10px rgba(45, 212, 160, 0.25);
+}
+
+.cavern-inset {
+  background: rgba(7, 10, 14, 0.65);
+  border: 1px solid rgba(148, 173, 184, 0.1);
+  box-shadow: inset 0 2px 6px rgba(0, 0, 0, 0.45);
+}
+
+.hearth-glow {
+  box-shadow:
+    inset 0 1px 0 rgba(255, 215, 130, 0.16),
+    0 12px 34px -14px rgba(245, 166, 35, 0.32);
+}
+
+.jade-glow {
+  box-shadow:
+    inset 0 1px 0 rgba(94, 234, 212, 0.15),
+    0 14px 36px -14px rgba(45, 212, 160, 0.3);
+}
+
+/* Legacy glow helpers preserved for secondary routes */
 .glow-emerald {
-  box-shadow: 0 0 25px -5px rgba(16, 185, 129, 0.4);
+  box-shadow: 0 0 26px -6px rgba(45, 212, 160, 0.42);
 }
 
 .glow-toxic {
-  box-shadow: 0 0 30px -5px rgba(52, 211, 153, 0.5);
+  box-shadow: 0 0 30px -6px rgba(94, 234, 212, 0.48);
 }
 
 .glow-gold {
-  box-shadow: 0 0 25px -5px rgba(245, 158, 11, 0.4);
+  box-shadow: 0 0 26px -6px rgba(245, 166, 35, 0.42);
 }
 
 .glow-crimson {
-  box-shadow: 0 0 25px -5px rgba(239, 68, 68, 0.4);
+  box-shadow: 0 0 26px -6px rgba(251, 113, 133, 0.42);
 }
 
 .glow-purple {
-  box-shadow: 0 0 25px -5px rgba(168, 85, 247, 0.4);
+  box-shadow: 0 0 26px -6px rgba(129, 140, 248, 0.42);
 }
 
-/* Custom scrollbars */
+/* Scrollbars */
 .no-scrollbar::-webkit-scrollbar {
   display: none;
 }
@@ -61,25 +131,55 @@
 }
 
 ::-webkit-scrollbar-track {
-  background: #090d10;
+  background: transparent;
 }
 
 ::-webkit-scrollbar-thumb {
-  background: #1e293b;
+  background: rgba(148, 173, 184, 0.18);
   border-radius: 9999px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: #334155;
+  background: rgba(148, 173, 184, 0.34);
 }
 
-/* Goblin animation keyframes */
+/* Goblin & Living Cavern Keyframes */
 @keyframes goblin-breathe {
+  0%, 100% {
+    transform: translateY(0px) scaleY(1) scaleX(1);
+  }
+  50% {
+    transform: translateY(-4px) scaleY(1.018) scaleX(0.992);
+  }
+}
+
+@keyframes goblin-hop {
+  0% {
+    transform: translateY(0) scale(1);
+  }
+  25% {
+    transform: translateY(-14px) scale(1.06, 0.96) rotate(-3deg);
+  }
+  55% {
+    transform: translateY(2px) scale(0.96, 1.04) rotate(2deg);
+  }
+  80% {
+    transform: translateY(-5px) scale(1.02) rotate(-1deg);
+  }
+  100% {
+    transform: translateY(0) scale(1) rotate(0deg);
+  }
+}
+
+@keyframes goblin-munch {
   0%, 100% {
     transform: translateY(0) scale(1);
   }
-  50% {
-    transform: translateY(-4px) scale(1.02);
+  20%, 60% {
+    transform: translateY(-3px) scale(1.05, 0.96);
+  }
+  40%, 80% {
+    transform: translateY(1px) scale(0.97, 1.03);
   }
 }
 
@@ -88,27 +188,199 @@
     transform: translateY(0px) rotate(0deg);
   }
   50% {
-    transform: translateY(-8px) rotate(1deg);
+    transform: translateY(-7px) rotate(1.2deg);
   }
 }
 
-@keyframes goblin-pulse-glow {
-  0%, 100% {
-    filter: drop-shadow(0 0 12px rgba(16, 185, 129, 0.4));
+@keyframes goblin-blink {
+  0%, 92%, 100% {
+    transform: scaleY(1);
   }
-  50% {
-    filter: drop-shadow(0 0 24px rgba(52, 211, 153, 0.8));
+  95%, 97% {
+    transform: scaleY(0.08);
+  }
+}
+
+@keyframes ear-twitch-left {
+  0%, 86%, 100% {
+    transform: rotate(0deg);
+  }
+  90% {
+    transform: rotate(-7deg);
+  }
+  94% {
+    transform: rotate(3deg);
+  }
+}
+
+@keyframes ear-twitch-right {
+  0%, 78%, 100% {
+    transform: rotate(0deg);
+  }
+  82% {
+    transform: rotate(6deg);
+  }
+  86% {
+    transform: rotate(-2deg);
+  }
+}
+
+@keyframes firefly-drift-1 {
+  0%, 100% {
+    transform: translate(0px, 0px);
+    opacity: 0.35;
+  }
+  33% {
+    transform: translate(14px, -18px);
+    opacity: 0.95;
+  }
+  66% {
+    transform: translate(-10px, -28px);
+    opacity: 0.6;
+  }
+}
+
+@keyframes firefly-drift-2 {
+  0%, 100% {
+    transform: translate(0px, 0px);
+    opacity: 0.25;
+  }
+  40% {
+    transform: translate(-16px, -20px);
+    opacity: 0.9;
+  }
+  75% {
+    transform: translate(10px, -10px);
+    opacity: 0.5;
+  }
+}
+
+@keyframes hearth-flicker {
+  0%, 100% {
+    transform: scale(1) translateY(0);
+    opacity: 0.92;
+  }
+  35% {
+    transform: scale(1.06, 0.96) translateY(-1px);
+    opacity: 1;
+  }
+  70% {
+    transform: scale(0.96, 1.05) translateY(-2px);
+    opacity: 0.85;
+  }
+}
+
+@keyframes particle-rise {
+  0% {
+    transform: translate(-50%, 0) scale(0.7);
+    opacity: 0;
+  }
+  18% {
+    transform: translate(-50%, -14px) scale(1.1);
+    opacity: 1;
+  }
+  100% {
+    transform: translate(-50%, -68px) scale(0.95);
+    opacity: 0;
+  }
+}
+
+@keyframes shimmer-sweep {
+  0% {
+    transform: translateX(-120%);
+  }
+  100% {
+    transform: translateX(220%);
   }
 }
 
 .animate-goblin-breathe {
-  animation: goblin-breathe 3.5s ease-in-out infinite;
+  animation: goblin-breathe 3.8s ease-in-out infinite;
+  transform-origin: center bottom;
+}
+
+.animate-goblin-hop {
+  animation: goblin-hop 0.62s cubic-bezier(0.34, 1.56, 0.64, 1);
+  transform-origin: center bottom;
+}
+
+.animate-goblin-munch {
+  animation: goblin-munch 0.75s ease-in-out;
+  transform-origin: center bottom;
 }
 
 .animate-goblin-float {
-  animation: goblin-float 4s ease-in-out infinite;
+  animation: goblin-float 4.2s ease-in-out infinite;
 }
 
-.animate-goblin-pulse {
-  animation: goblin-pulse-glow 2.5s ease-in-out infinite;
+.animate-goblin-blink {
+  animation: goblin-blink 5.2s ease-in-out infinite;
+  transform-box: fill-box;
+  transform-origin: center;
+}
+
+.animate-ear-left {
+  animation: ear-twitch-left 7s ease-in-out infinite;
+  transform-origin: 72px 118px;
+}
+
+.animate-ear-right {
+  animation: ear-twitch-right 8.5s ease-in-out infinite;
+  transform-origin: 188px 118px;
+}
+
+.animate-firefly-1 {
+  animation: firefly-drift-1 6.5s ease-in-out infinite;
+}
+
+.animate-firefly-2 {
+  animation: firefly-drift-2 7.8s ease-in-out infinite;
+}
+
+.animate-hearth-flicker {
+  animation: hearth-flicker 1.9s ease-in-out infinite;
+  transform-box: fill-box;
+  transform-origin: center bottom;
+}
+
+.animate-particle-rise {
+  animation: particle-rise 1.25s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.animate-shimmer {
+  position: relative;
+  overflow: hidden;
+}
+
+.animate-shimmer::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  width: 45%;
+  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.28), transparent);
+  animation: shimmer-sweep 2.8s ease-in-out infinite;
+  pointer-events: none;
+}
+
+/* Markdown styling for Goblin Chat */
+.goblin-prose p {
+  margin-bottom: 0.5rem;
+}
+.goblin-prose p:last-child {
+  margin-bottom: 0;
+}
+.goblin-prose ul, .goblin-prose ol {
+  margin: 0.4rem 0 0.5rem 1.2rem;
+  list-style-type: disc;
+}
+.goblin-prose strong {
+  color: #f8fafc;
+  font-weight: 700;
+}
+.goblin-prose code {
+  background: rgba(15, 23, 42, 0.8);
+  padding: 0.1rem 0.35rem;
+  border-radius: 0.35rem;
+  font-size: 0.85em;
+  color: #5eead4;
 }

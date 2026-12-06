@@ -221,6 +221,107 @@ async fn claim_quest_reward(
 }
 
 #[tauri::command]
+async fn get_goblin_inventory(
+    state: State<'_, AppState>,
+) -> Result<Vec<services::goblin::GoblinInventoryItem>, String> {
+    services::goblin::get_goblin_inventory(state.db.clone())
+}
+
+#[tauri::command]
+async fn buy_goblin_item(
+    state: State<'_, AppState>,
+    item_id: String,
+    slot: String,
+    price: i32,
+    is_consumable: bool,
+) -> Result<services::goblin::GoblinShopResponse, String> {
+    services::goblin::buy_goblin_item(state.db.clone(), item_id, slot, price, is_consumable)
+}
+
+#[tauri::command]
+async fn equip_goblin_item(
+    state: State<'_, AppState>,
+    item_id: String,
+    slot: String,
+) -> Result<Vec<services::goblin::GoblinInventoryItem>, String> {
+    services::goblin::equip_goblin_item(state.db.clone(), item_id, slot)
+}
+
+#[tauri::command]
+async fn feed_goblin_snack(
+    state: State<'_, AppState>,
+    item_id: String,
+    xp_gain: i32,
+    energy_gain: i32,
+    new_mood: Option<String>,
+) -> Result<services::goblin::GoblinShopResponse, String> {
+    services::goblin::feed_goblin_snack(state.db.clone(), item_id, xp_gain, energy_gain, new_mood)
+}
+
+#[tauri::command]
+async fn get_daily_rituals(
+    state: State<'_, AppState>,
+    date: String,
+) -> Result<services::goblin::DailyRitualsStatus, String> {
+    services::goblin::get_daily_rituals(state.db.clone(), date)
+}
+
+#[tauri::command]
+async fn complete_daily_ritual(
+    state: State<'_, AppState>,
+    date: String,
+    ritual_key: String,
+    xp_reward: i32,
+    gold_reward: i32,
+) -> Result<services::goblin::DailyRitualCompleteResult, String> {
+    services::goblin::complete_daily_ritual(
+        state.db.clone(),
+        date,
+        ritual_key,
+        xp_reward,
+        gold_reward,
+    )
+}
+
+#[tauri::command]
+async fn create_custom_quest(
+    state: State<'_, AppState>,
+    title: String,
+    description: String,
+    quest_category: String,
+    target_value: f64,
+    reward_xp: i32,
+    reward_gold: i32,
+) -> Result<GoblinQuest, String> {
+    services::goblin::create_custom_quest(
+        state.db.clone(),
+        title,
+        description,
+        quest_category,
+        target_value,
+        reward_xp,
+        reward_gold,
+    )
+}
+
+#[tauri::command]
+async fn increment_quest_progress(
+    state: State<'_, AppState>,
+    quest_id: i64,
+    delta: f64,
+) -> Result<GoblinQuest, String> {
+    services::goblin::increment_quest_progress(state.db.clone(), quest_id, delta)
+}
+
+#[tauri::command]
+async fn delete_quest(
+    state: State<'_, AppState>,
+    quest_id: i64,
+) -> Result<bool, String> {
+    services::goblin::delete_quest(state.db.clone(), quest_id)
+}
+
+#[tauri::command]
 async fn chat_with_goblin(
     state: State<'_, AppState>,
     history: Vec<ChatMessage>,
@@ -1047,6 +1148,15 @@ pub fn run() {
             get_goblin_profile,
             get_quests,
             claim_quest_reward,
+            get_goblin_inventory,
+            buy_goblin_item,
+            equip_goblin_item,
+            feed_goblin_snack,
+            get_daily_rituals,
+            complete_daily_ritual,
+            create_custom_quest,
+            increment_quest_progress,
+            delete_quest,
             chat_with_goblin,
             get_chat_history,
             save_chat_message,

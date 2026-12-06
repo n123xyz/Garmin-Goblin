@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount, onDestroy } from 'svelte';
+  import BrainGymNav from '$lib/components/BrainGymNav.svelte';
   import { vismotorState, loadTodayVismotorSummary, loadRecentVismotorSessions, recordVismotorSession } from '$lib/state/vismotor.svelte';
   import { biometricsState, loadLatestBiometrics } from '$lib/state/biometrics.svelte';
   import { goblinState, loadGoblinProfile } from '$lib/state/goblin.svelte';
@@ -130,7 +131,8 @@
   }
 </script>
 
-<div class="max-w-5xl mx-auto p-4 md:p-6 w-full space-y-6">
+<div class="max-w-5xl mx-auto p-4 md:p-6 w-full space-y-5">
+  <BrainGymNav />
   <!-- Top Banner / Header -->
   <div class="bg-gradient-to-r from-zinc-900 via-zinc-900 to-cyan-950/40 border border-cyan-500/20 rounded-3xl p-5 md:p-6 shadow-xl flex flex-col md:flex-row items-center justify-between gap-4">
     <div class="flex items-center gap-4">

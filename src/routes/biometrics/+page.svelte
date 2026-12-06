@@ -51,6 +51,7 @@
 
   let selectedDate = $state<string | null>(null);
   let selectedTrackId = $state<string>('');
+  let chartMetric = $state<'steps' | 'sleep_score' | 'body_battery' | 'hrv_rmssd'>('steps');
 
   function viewTrackOnMap(trackId: string) {
     selectedTrackId = trackId;
@@ -111,6 +112,14 @@
     }
     const list: GarminBiometrics[] = Object.values(dayMap).sort((a, b) => b.date.localeCompare(a.date));
     return list;
+  });
+
+  let chartDays = $derived([...timelineDays].slice(0, 14).reverse());
+  let chartMax = $derived.by(() => {
+    if (chartMetric === 'sleep_score' || chartMetric === 'body_battery') return 100;
+    const vals = chartDays.map((d) => Number(d[chartMetric] || 0));
+    const maxVal = Math.max(...vals, chartMetric === 'steps' ? 10000 : 80);
+    return maxVal > 0 ? maxVal : 100;
   });
 
   let activeBio = $derived.by(() => {
@@ -184,23 +193,23 @@
   let awakePercent = $derived(totalSleepSec > 0 ? Math.round(((bio?.sleep_awake_sec || 0) / totalSleepSec) * 100) : 0);
 </script>
 
-<div class="max-w-6xl mx-auto p-4 md:p-6 w-full max-w-full overflow-x-hidden space-y-6">
+<div class="max-w-7xl mx-auto p-4 md:p-6 lg:p-8 w-full max-w-full overflow-x-hidden space-y-6 pb-12">
   <!-- Header -->
-  <div class="flex flex-col md:flex-row md:items-center justify-between gap-3 border-b border-zinc-800 pb-4">
+  <div class="flex flex-col md:flex-row md:items-end justify-between gap-3">
     <div>
-      <h1 class="text-2xl md:text-3xl font-black text-zinc-100 flex items-center gap-2.5">
-        <Activity class="w-7 h-7 text-emerald-400 shrink-0" />
-        <span>Garmin Biometrics & GPS Route Tracking</span>
+      <p class="text-xs font-bold uppercase tracking-[0.16em] text-emerald-400/90">Watch Telemetry</p>
+      <h1 class="font-display text-2xl md:text-3xl font-bold text-zinc-50 mt-0.5">
+        Vitals & GPS Routes
       </h1>
       <p class="text-xs md:text-sm text-zinc-400 mt-1">
-        Multi-activity synchronization, native FIT parser ingestion, and Leaflet GPS route mapping.
+        Direct Garmin BLE & USB FIT synchronization, multi-day recovery curves, and private GPS route mapping.
       </p>
     </div>
 
     <div class="flex items-center gap-2">
-      <span class="text-xs px-3 py-2 rounded-xl font-bold bg-zinc-900 text-zinc-300 border border-zinc-800 flex items-center gap-1.5">
+      <span class="text-xs px-3 py-1.5 rounded-xl font-bold cavern-card text-zinc-300 flex items-center gap-1.5">
         <ShieldCheck class="w-4 h-4 text-emerald-400" />
-        100% Offline
+        100% Local SQLite
       </span>
     </div>
   </div>
@@ -208,23 +217,83 @@
   <!-- Garmin BLE Device Pairing & Sync/Offload Control Hub -->
   <GarminDeviceCard />
 
-  <!-- Historical Days Timeline & Multi-Day Trend Explorer -->
-  <div class="bg-zinc-900/90 border border-zinc-800 rounded-3xl p-5 md:p-6 shadow-xl space-y-4">
-    <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-zinc-800/80 pb-3">
-      <div class="flex items-center gap-2">
+  <!-- Historical Days Timeline & Multi-Day Visual Trend Chart -->
+  <div class="cavern-card rounded-3xl p-5 md:p-6 space-y-5">
+    <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-white/[0.07] pb-3.5">
+      <div class="flex items-center gap-2.5">
         <History class="w-5 h-5 text-emerald-400" />
-        <h3 class="text-base font-bold text-zinc-100">Historical Biometrics & Timeline Explorer</h3>
+        <h3 class="font-display text-base md:text-lg font-bold text-zinc-50">Vitality Timeline & Trends</h3>
       </div>
-      {#if selectedDate && selectedDate !== timelineDays[0]?.date}
-        <button
-          onclick={() => selectedDate = null}
-          class="text-xs px-3 py-1 rounded-xl font-bold bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-300 border border-emerald-500/40 flex items-center gap-1.5 self-start cursor-pointer transition-colors"
-        >
-          <Calendar class="w-3.5 h-3.5" />
-          <span>Reset to Today / Latest</span>
-        </button>
-      {/if}
+
+      <div class="flex flex-wrap items-center gap-2">
+        <div class="inline-flex items-center p-1 rounded-xl bg-[#070a0e] border border-white/[0.08] text-[11px] font-bold">
+          {#each [
+            { id: 'steps', label: 'Steps' },
+            { id: 'sleep_score', label: 'Sleep' },
+            { id: 'body_battery', label: 'Battery' },
+            { id: 'hrv_rmssd', label: 'HRV' },
+          ] as m}
+            <button
+              type="button"
+              onclick={() => (chartMetric = m.id as typeof chartMetric)}
+              class="px-2.5 py-1 rounded-lg transition-all cursor-pointer {chartMetric === m.id
+                ? 'bg-emerald-500/20 text-emerald-200 border border-emerald-400/35'
+                : 'text-zinc-400 hover:text-zinc-200 border border-transparent'}"
+            >
+              {m.label}
+            </button>
+          {/each}
+        </div>
+
+        {#if selectedDate && selectedDate !== timelineDays[0]?.date}
+          <button
+            onclick={() => (selectedDate = null)}
+            class="text-xs px-3 py-1.5 rounded-xl font-bold bg-emerald-500/18 hover:bg-emerald-500/28 text-emerald-200 border border-emerald-400/35 flex items-center gap-1.5 cursor-pointer transition-colors"
+          >
+            <Calendar class="w-3.5 h-3.5" />
+            <span>Latest</span>
+          </button>
+        {/if}
+      </div>
     </div>
+
+    <!-- Interactive Visual Bar Chart -->
+    {#if chartDays.length > 0}
+      <div class="cavern-inset rounded-2xl p-4">
+        <div class="flex items-end justify-between gap-2 h-36 pt-4">
+          {#each chartDays as day (day.date)}
+            {@const val = Number(day[chartMetric] || 0)}
+            {@const pct = Math.max(8, Math.min(100, Math.round((val / chartMax) * 100)))}
+            {@const isSelected = selectedDate === day.date || (selectedDate === null && day.date === timelineDays[0]?.date)}
+            <button
+              type="button"
+              onclick={() => (selectedDate = day.date === timelineDays[0]?.date ? null : day.date)}
+              class="flex-1 h-full flex flex-col items-center justify-end gap-1.5 group cursor-pointer"
+              title="{formatDateTitle(day.date)}: {val.toLocaleString()}"
+            >
+              <span class="text-[10px] font-mono font-bold transition-colors {isSelected ? 'text-emerald-300' : 'text-zinc-500 group-hover:text-zinc-300'}">
+                {chartMetric === 'steps' ? (val >= 1000 ? `${(val / 1000).toFixed(1)}k` : val) : val || '—'}
+              </span>
+              <div class="w-full max-w-[36px] flex-1 flex items-end">
+                <div
+                  class="w-full rounded-t-xl transition-all duration-500 {isSelected
+                    ? chartMetric === 'sleep_score'
+                      ? 'bg-gradient-to-t from-indigo-600 to-indigo-300 shadow-[0_0_16px_rgba(129,140,248,0.45)]'
+                      : chartMetric === 'body_battery'
+                        ? 'bg-gradient-to-t from-amber-600 to-amber-300 shadow-[0_0_16px_rgba(245,166,35,0.4)]'
+                        : 'bg-gradient-to-t from-emerald-600 to-emerald-300 shadow-[0_0_16px_rgba(45,212,160,0.45)]'
+                    : 'bg-white/[0.1] group-hover:bg-white/[0.2]'}"
+                  style="height: {pct}%;"
+                ></div>
+              </div>
+              <span class="text-[10px] font-mono {isSelected ? 'text-zinc-100 font-bold' : 'text-zinc-500'}">
+                {formatWeekday(day.date) || formatDateTitle(day.date)}
+              </span>
+            </button>
+          {/each}
+        </div>
+      </div>
+    {/if}
 
     <!-- Horizontal Day Scroller (Strictly Linear & Descending) -->
     {#if timelineDays && timelineDays.length > 0}
@@ -328,99 +397,98 @@
   <!-- Sleep Architecture Breakdown & Physical Load -->
   <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
     <!-- Sleep Architecture Breakdown -->
-    <div class="bg-zinc-900/90 border border-zinc-800 rounded-3xl p-5 md:p-6 shadow-xl space-y-4">
-      <div class="flex items-center justify-between border-b border-zinc-800/80 pb-3">
+    <div class="cavern-card rounded-3xl p-5 md:p-6 space-y-4">
+      <div class="flex items-center justify-between border-b border-white/[0.07] pb-3">
         <a href="/sleep" class="flex items-center gap-2 group cursor-pointer">
           <Moon class="w-5 h-5 text-indigo-400 group-hover:scale-110 transition-transform" />
-          <h3 class="text-base font-bold text-zinc-100 group-hover:text-indigo-300 transition-colors">Sleep Activity Breakdown</h3>
+          <h3 class="font-display text-base font-bold text-zinc-50 group-hover:text-indigo-300 transition-colors">Sleep Activity Breakdown</h3>
           <ChevronRight class="w-4 h-4 text-indigo-400" />
         </a>
-        <a href="/sleep" class="text-xs px-2.5 py-0.5 rounded-full font-bold bg-indigo-500/20 text-indigo-300 border border-indigo-500/30 hover:bg-indigo-500/30 transition-colors">
-          Score: {bio?.sleep_score ? `${bio.sleep_score}/100` : 'No Sync Data'}
+        <a href="/sleep" class="text-xs px-2.5 py-0.5 rounded-full font-bold bg-indigo-500/18 text-indigo-300 border border-indigo-400/30 hover:bg-indigo-500/25 transition-colors">
+          Score: {bio?.sleep_score ? `${bio.sleep_score}/100` : 'No Data'}
         </a>
       </div>
 
       <div class="space-y-3">
         <div class="flex justify-between items-baseline">
           <span class="text-xs text-zinc-400 font-semibold">Total Duration</span>
-          <span class="text-lg font-black text-zinc-100 font-mono">
+          <span class="text-lg font-extrabold text-zinc-100 font-mono">
             {bio && bio.sleep_duration_sec > 0 ? `${Math.floor(bio.sleep_duration_sec / 3600)}h ${Math.round((bio.sleep_duration_sec % 3600) / 60)}m` : 'No Sync Data'}
           </span>
         </div>
 
         {#if totalSleepSec > 0}
-        <!-- Multi-segment progress bar -->
-        <div class="w-full h-3.5 bg-zinc-950 rounded-full overflow-hidden flex border border-zinc-800">
+        <div class="w-full h-3.5 bg-[#070a0e] rounded-full overflow-hidden flex border border-white/[0.07]">
           <div class="h-full bg-indigo-500" style="width: {deepPercent}%;" title="Deep: {deepPercent}%"></div>
           <div class="h-full bg-purple-500" style="width: {remPercent}%;" title="REM: {remPercent}%"></div>
-          <div class="h-full bg-blue-500" style="width: {lightPercent}%;" title="Light: {lightPercent}%"></div>
+          <div class="h-full bg-sky-500" style="width: {lightPercent}%;" title="Light: {lightPercent}%"></div>
           <div class="h-full bg-rose-500" style="width: {awakePercent}%;" title="Awake: {awakePercent}%"></div>
         </div>
 
         <div class="grid grid-cols-4 gap-2 pt-2 text-center text-xs font-mono">
-          <div class="bg-zinc-950/60 p-2 rounded-xl border border-zinc-800/80">
+          <div class="cavern-inset p-2 rounded-xl">
             <span class="text-[10px] text-indigo-400 block font-bold">DEEP</span>
             <span class="font-bold text-zinc-200">{deepPercent}%</span>
           </div>
-          <div class="bg-zinc-950/60 p-2 rounded-xl border border-zinc-800/80">
+          <div class="cavern-inset p-2 rounded-xl">
             <span class="text-[10px] text-purple-400 block font-bold">REM</span>
             <span class="font-bold text-zinc-200">{remPercent}%</span>
           </div>
-          <div class="bg-zinc-950/60 p-2 rounded-xl border border-zinc-800/80">
-            <span class="text-[10px] text-blue-400 block font-bold">LIGHT</span>
+          <div class="cavern-inset p-2 rounded-xl">
+            <span class="text-[10px] text-sky-400 block font-bold">LIGHT</span>
             <span class="font-bold text-zinc-200">{lightPercent}%</span>
           </div>
-          <div class="bg-zinc-950/60 p-2 rounded-xl border border-zinc-800/80">
+          <div class="cavern-inset p-2 rounded-xl">
             <span class="text-[10px] text-rose-400 block font-bold">AWAKE</span>
             <span class="font-bold text-zinc-200">{awakePercent}%</span>
           </div>
         </div>
         {:else}
-        <div class="p-3 bg-zinc-950/60 rounded-xl border border-zinc-800/80 text-center text-xs text-zinc-400">
-          No sleep stage breakdown recorded for current partition.
+        <div class="p-3 cavern-inset rounded-xl text-center text-xs text-zinc-400">
+          No sleep stage breakdown recorded for this day.
         </div>
         {/if}
       </div>
     </div>
 
-    <!-- Daily Strain & Calorie Vigor -->
-    <div class="bg-zinc-900/90 border border-zinc-800 rounded-3xl p-5 md:p-6 shadow-xl space-y-4">
-      <div class="flex items-center justify-between border-b border-zinc-800/80 pb-3">
+    <!-- Daily Strain & Calorie Vigor (Fixed: uses actual biometric values!) -->
+    <div class="cavern-card rounded-3xl p-5 md:p-6 space-y-4">
+      <div class="flex items-center justify-between border-b border-white/[0.07] pb-3">
         <div class="flex items-center gap-2">
           <Flame class="w-5 h-5 text-amber-400" />
-          <h3 class="text-base font-bold text-zinc-100">Daily Movement & Load</h3>
+          <h3 class="font-display text-base font-bold text-zinc-50">Daily Movement & Load</h3>
         </div>
-        <span class="text-xs px-2.5 py-0.5 rounded-full font-bold bg-amber-500/20 text-amber-300 border border-amber-500/30">
-          Steps: {(bio?.steps || 8740).toLocaleString()} / {(bio?.step_goal || 10000).toLocaleString()}
+        <span class="text-xs px-2.5 py-0.5 rounded-full font-bold font-mono bg-amber-500/15 text-amber-300 border border-amber-400/25">
+          {(bio?.steps ?? 0).toLocaleString()} / {(bio?.step_goal || 10000).toLocaleString()}
         </span>
       </div>
 
       <div class="space-y-2">
         <div class="flex justify-between text-xs text-zinc-400 font-semibold">
           <span>Step Goal Progress</span>
-          <span class="font-mono text-emerald-400 font-bold">
-            {Math.min(100, Math.round(((bio?.steps || 8740) / (bio?.step_goal || 10000)) * 100))}%
+          <span class="font-mono text-emerald-300 font-bold">
+            {Math.min(100, Math.round(((bio?.steps ?? 0) / (bio?.step_goal || 10000)) * 100))}%
           </span>
         </div>
-        <div class="w-full bg-zinc-950 h-3 rounded-full overflow-hidden border border-zinc-800">
+        <div class="w-full bg-[#070a0e] h-3 rounded-full overflow-hidden border border-white/[0.07]">
           <div
             class="h-full bg-gradient-to-r from-amber-500 to-emerald-400 rounded-full transition-all duration-500"
-            style="width: {Math.min(100, ((bio?.steps || 8740) / (bio?.step_goal || 10000)) * 100)}%;"
+            style="width: {Math.min(100, ((bio?.steps ?? 0) / (bio?.step_goal || 10000)) * 100)}%;"
           ></div>
         </div>
       </div>
 
       <div class="grid grid-cols-2 gap-3 pt-2">
-        <div class="bg-zinc-950/60 p-3 rounded-xl border border-zinc-800">
+        <div class="cavern-inset p-3 rounded-xl">
           <span class="text-xs text-zinc-400 font-semibold block">Intensity Minutes</span>
-          <span class="text-xl font-black text-amber-400 font-mono">{bio?.intensity_minutes || 42} / 150 min</span>
+          <span class="text-xl font-extrabold text-amber-300 font-mono">{bio?.intensity_minutes ?? 0} <span class="text-xs text-zinc-500">/ 150m</span></span>
           <span class="text-[10px] text-zinc-500 block">Weekly Target</span>
         </div>
 
-        <div class="bg-zinc-950/60 p-3 rounded-xl border border-zinc-800">
+        <div class="cavern-inset p-3 rounded-xl">
           <span class="text-xs text-zinc-400 font-semibold block">Total Burn</span>
-          <span class="text-xl font-black text-emerald-400 font-mono">{bio?.total_calories || 2350} kcal</span>
-          <span class="text-[10px] text-zinc-500 block">{bio?.active_calories || 510} Active</span>
+          <span class="text-xl font-extrabold text-emerald-300 font-mono">{(bio?.total_calories ?? 0).toLocaleString()} <span class="text-xs text-zinc-500">kcal</span></span>
+          <span class="text-[10px] text-zinc-500 block">{(bio?.active_calories ?? 0).toLocaleString()} Active</span>
         </div>
       </div>
     </div>

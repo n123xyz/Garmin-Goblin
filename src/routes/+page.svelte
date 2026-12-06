@@ -1,448 +1,767 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { goblinState, loadGoblinProfile, loadQuests } from '$lib/state/goblin.svelte';
-  import { biometricsState, loadLatestBiometrics, loadHealthInsights, loadActivities } from '$lib/state/biometrics.svelte';
+  import {
+    goblinState,
+    loadAllGoblinData,
+    completeDailyRitual,
+    feedGoblinSnack,
+    setGoblinSpeech,
+    spawnGoblinParticle,
+    triggerGoblinAnimation,
+  } from '$lib/state/goblin.svelte';
+  import {
+    biometricsState,
+    loadLatestBiometrics,
+    loadHealthInsights,
+    loadActivities,
+    logQuickVitalityCheckin,
+  } from '$lib/state/biometrics.svelte';
   import { caritState, loadTodayCaritSummary } from '$lib/state/carit.svelte';
   import { facenameState, loadTodayFaceNameSummary } from '$lib/state/facename.svelte';
   import { vismotorState, loadTodayVismotorSummary } from '$lib/state/vismotor.svelte';
+  import { ARMORY_BY_ID, DAILY_RITUALS } from '$lib/data/armory';
   import GoblinAvatar from '$lib/components/GoblinAvatar.svelte';
   import BiometricGauge from '$lib/components/BiometricGauge.svelte';
   import MedGemmaCard from '$lib/components/MedGemmaCard.svelte';
   import QuestCard from '$lib/components/QuestCard.svelte';
-  import { Zap, Footprints, Moon, ShieldAlert, Sparkles, MessageSquare, Utensils, ChevronRight, Activity, Flame, Heart, Timer, Brain, Compass } from 'lucide-svelte';
+  import {
+    Activity,
+    Brain,
+    Calendar,
+    Check,
+    ChevronRight,
+    Coins,
+    Cookie,
+    Droplets,
+    Flame,
+    Heart,
+    HeartHandshake,
+    MessageSquare,
+    Moon,
+    Plus,
+    SlidersHorizontal,
+    Sparkles,
+    Swords,
+    Utensils,
+    Wind,
+    X,
+    Zap,
+  } from 'lucide-svelte';
 
   let bio = $derived(biometricsState.current);
   let goblin = $derived(goblinState.profile);
   let activities = $derived(biometricsState.activities || []);
-  let activeQuests = $derived((goblinState.quests || []).filter(q => !q.is_claimed).slice(0, 2));
+  let activeQuests = $derived(
+    (goblinState.quests || [])
+      .filter((q) => !q.is_claimed)
+      .sort((a, b) => Number(b.is_completed) - Number(a.is_completed))
+      .slice(0, 2)
+  );
+  let ownedSnacks = $derived(
+    (goblinState.inventory || [])
+      .filter((i) => i.slot === 'snack' && i.quantity > 0 && ARMORY_BY_ID[i.item_id])
+      .map((i) => ({ ...ARMORY_BY_ID[i.item_id], quantity: i.quantity }))
+  );
+
   let todayCarit = $derived(caritState.todaySummary);
   let todayFaceName = $derived(facenameState.todaySummary);
   let todayVismotor = $derived(vismotorState.todaySummary);
 
+  let showSnackPouch = $state(false);
+  let showCheckinModal = $state(false);
+
+  // Quick Vitality Check-in form state
+  let checkinBattery = $state(80);
+  let checkinSteps = $state(6500);
+  let checkinSleep = $state(82);
+  let checkinStress = $state(28);
+  let checkinRhr = $state(56);
+  let isSavingCheckin = $state(false);
+
+  let xpPercent = $derived(
+    goblin && goblin.xp_to_next_level > 0
+      ? Math.min(100, Math.round((goblin.xp / goblin.xp_to_next_level) * 100))
+      : 0
+  );
+
+  let ritualsDoneCount = $derived(goblinState.dailyRituals.length);
+  let totalSnacksCount = $derived(ownedSnacks.reduce((a, s) => a + s.quantity, 0));
+
+  let weekStreakDots = $derived.by(() => {
+    const labels = ['M', 'T', 'W', 'T', 'F', 'S', 'S'];
+    const now = new Date();
+    const todayIdx = (now.getDay() + 6) % 7; // Mon=0 .. Sun=6
+    const streakCount = goblin?.streak_days ?? 0;
+    return labels.map((label, idx) => {
+      const daysBack = todayIdx - idx;
+      const isToday = idx === todayIdx;
+      const isLit = daysBack >= 0 && daysBack < streakCount;
+      return { label, isToday, isLit };
+    });
+  });
+
+  let greeting = $derived.by(() => {
+    const hr = new Date().getHours();
+    if (hr < 12) return 'Good morning';
+    if (hr < 17) return 'Good afternoon';
+    return 'Evening in the cavern';
+  });
+
+  function openCheckinModal() {
+    checkinBattery = bio?.body_battery && bio.body_battery > 0 ? bio.body_battery : 80;
+    checkinSteps = bio?.steps && bio.steps > 0 ? bio.steps : 6500;
+    checkinSleep = bio?.sleep_score && bio.sleep_score > 0 ? bio.sleep_score : 82;
+    checkinStress = bio?.stress_level && bio.stress_level > 0 ? bio.stress_level : 28;
+    checkinRhr = bio?.resting_hr && bio.resting_hr > 0 ? bio.resting_hr : 56;
+    showCheckinModal = true;
+  }
+
+  async function submitVitalityCheckin() {
+    isSavingCheckin = true;
+    try {
+      await logQuickVitalityCheckin({
+        body_battery: checkinBattery,
+        steps: checkinSteps,
+        sleep_score: checkinSleep,
+        stress_level: checkinStress,
+        resting_hr: checkinRhr,
+      });
+      showCheckinModal = false;
+    } finally {
+      isSavingCheckin = false;
+    }
+  }
+
+  function handleQuickPet() {
+    triggerGoblinAnimation('hop');
+    spawnGoblinParticle('♥', 'coral');
+    setGoblinSpeech('HEHE! Ear scratches give +100% dungeon confidence!');
+  }
+
   onMount(async () => {
     try {
-      await loadGoblinProfile();
-      await loadLatestBiometrics();
-      await loadActivities(10);
-      await loadQuests();
-      await loadHealthInsights();
-      await loadTodayCaritSummary();
-      await loadTodayFaceNameSummary();
-      await loadTodayVismotorSummary();
+      await Promise.all([
+        loadAllGoblinData(),
+        loadLatestBiometrics(),
+        loadActivities(6),
+        loadHealthInsights(),
+        loadTodayCaritSummary(),
+        loadTodayFaceNameSummary(),
+        loadTodayVismotorSummary(),
+      ]);
     } catch (e) {
-      console.error('Error loading page biometrics:', e);
+      console.error('Error loading cavern dashboard:', e);
     }
   });
 </script>
 
-<div class="max-w-6xl mx-auto p-4 md:p-6 w-full max-w-full overflow-x-hidden space-y-6">
-  <!-- Top Hero Header with Level Bar -->
-  <div class="bg-gradient-to-r from-zinc-900 via-zinc-900 to-emerald-950/30 border border-emerald-500/20 rounded-3xl p-4 md:p-6 shadow-xl flex flex-col md:flex-row items-center justify-between gap-4">
-    <div class="flex items-center gap-4 min-w-0">
-      <div class="w-12 h-12 rounded-2xl bg-emerald-500/20 border border-emerald-500/40 flex items-center justify-center text-2xl shrink-0 shadow-[0_0_15px_rgba(16,185,129,0.3)]">
-        👹
-      </div>
-      <div class="min-w-0">
-        <h1 class="text-xl md:text-2xl font-black text-zinc-100 flex flex-wrap items-center gap-2">
-          <span>{goblin?.name || 'Gribble'}'s Cavern</span>
-          <span class="text-xs px-2.5 py-0.5 rounded-full font-bold bg-amber-500/20 text-amber-300 border border-amber-500/40 shrink-0">
-            {goblin?.evolution_rank || 'Cave Scamp'}
-          </span>
-        </h1>
-        <p class="text-xs md:text-sm text-zinc-400 mt-0.5">Your physical biometrics fuel this on-device goblin creature.</p>
-      </div>
+<div class="max-w-7xl mx-auto p-4 md:p-6 lg:p-8 w-full space-y-6 pb-10">
+  <!-- Top Sanctuary Header -->
+  <div class="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
+    <div>
+      <p class="text-xs font-bold uppercase tracking-[0.16em] text-emerald-400/90">{greeting}</p>
+      <h1 class="font-display text-2xl sm:text-3xl font-bold text-zinc-50 mt-0.5 flex flex-wrap items-center gap-2.5">
+        <span>{goblin?.name || 'Gribble'}’s Cavern</span>
+        <span class="font-sans text-[11px] px-2.5 py-0.5 rounded-full font-bold bg-amber-500/15 text-amber-300 border border-amber-400/30">
+          {goblin?.evolution_rank || 'Cave Scamp'}
+        </span>
+      </h1>
     </div>
 
-    <!-- XP Progress Bar -->
-    <div class="w-full md:w-64 bg-zinc-950/80 p-3 rounded-2xl border border-zinc-800">
-      <div class="flex items-center justify-between text-xs font-bold text-zinc-400 mb-1.5">
-        <span>Level {goblin?.level || 1} XP</span>
-        <span class="font-mono text-emerald-400">{goblin?.xp || 0} / {goblin?.xp_to_next_level || 500}</span>
-      </div>
-      <div class="w-full bg-zinc-900 h-2.5 rounded-full overflow-hidden border border-zinc-800">
-        <div 
-          class="h-full bg-gradient-to-r from-emerald-500 to-emerald-400 rounded-full transition-all duration-500"
-          style="width: {Math.min(Math.round(((goblin?.xp || 0) / (goblin?.xp_to_next_level || 500)) * 100), 100)}%;"
-        ></div>
-      </div>
+    <div class="flex items-center gap-2">
+      <button
+        type="button"
+        onclick={openCheckinModal}
+        class="flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white/[0.05] hover:bg-white/[0.09] border border-white/[0.1] text-zinc-200 text-xs font-bold transition-all cursor-pointer active:scale-95"
+      >
+        <SlidersHorizontal class="w-3.5 h-3.5 text-emerald-400" />
+        <span>Quick Vitals</span>
+      </button>
+      <a
+        href="/biometrics"
+        class="flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-500/14 hover:bg-emerald-500/22 border border-emerald-400/30 text-emerald-200 text-xs font-bold transition-all"
+      >
+        <Activity class="w-3.5 h-3.5" />
+        <span>Watch & GPS</span>
+      </a>
     </div>
   </div>
 
-  <!-- Central Split: Interactive Goblin Pet & Core Biometric Gauges -->
-  <div class="grid grid-cols-1 lg:grid-cols-12 gap-6">
-    <!-- Goblin Avatar Hero Chamber -->
-    <div class="lg:col-span-5 bg-gradient-to-b from-zinc-900 via-zinc-900 to-emerald-950/20 border border-emerald-500/30 rounded-3xl p-6 shadow-2xl flex flex-col items-center justify-between relative overflow-hidden min-h-[380px]">
-      <!-- Background Ambient Mist -->
-      <div class="absolute -bottom-10 left-1/2 -translate-x-1/2 w-64 h-32 bg-emerald-500/10 rounded-full blur-3xl pointer-events-none"></div>
+  <!-- HERO SANCTUARY SPLIT -->
+  <div class="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
+    <!-- LEFT: LIVING CAVERN DIORAMA & COMPANION STAGE -->
+    <div class="xl:col-span-5 cavern-card jade-glow rounded-3xl p-4 sm:p-5 flex flex-col gap-4 relative overflow-hidden">
+      <!-- Stage Status Strip -->
+      <div class="flex items-center justify-between gap-2">
+        <div class="flex items-center gap-1.5">
+          <span class="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span>
+          <span class="text-xs font-bold text-zinc-200">{goblin?.mood || 'Energetic'}</span>
+          <span class="text-xs text-zinc-500">• Energy {goblin?.energy ?? 85}%</span>
+        </div>
 
-      <!-- Quick Action Pill Top -->
-      <div class="w-full flex items-center justify-between z-10">
-        <span class="text-xs px-3 py-1 rounded-full font-bold bg-zinc-800/80 text-zinc-300 border border-zinc-700">
-          State: {goblin?.mood || 'Energetic'}
-        </span>
+        <div class="flex items-center gap-2">
+          <span class="inline-flex items-center gap-1 text-[11px] font-bold font-mono px-2.5 py-1 rounded-full bg-orange-500/12 text-orange-300 border border-orange-400/25">
+            <Flame class="w-3 h-3" />
+            {goblin?.streak_days ?? 0}d
+          </span>
+          <a
+            href="/quests"
+            class="inline-flex items-center gap-1 text-[11px] font-bold font-mono px-2.5 py-1 rounded-full bg-amber-500/12 text-amber-300 border border-amber-400/25 hover:bg-amber-500/20 transition-colors"
+          >
+            <Coins class="w-3 h-3" />
+            {(goblin?.gold ?? 0).toLocaleString()}g
+          </a>
+        </div>
+      </div>
 
-        <a 
-          href="/biometrics"
-          class="flex items-center gap-1.5 px-3 py-1 rounded-full bg-zinc-800 hover:bg-zinc-700 text-zinc-300 text-xs font-semibold border border-zinc-700 transition-colors"
+      <!-- Animated Living Cavern + Gribble -->
+      <GoblinAvatar showScene={true} showSpeech={true} interactive={true} />
+
+      <!-- Compact Level & XP Bar -->
+      <div class="cavern-inset rounded-2xl px-3.5 py-2.5">
+        <div class="flex items-center justify-between text-[11px] font-bold mb-1.5">
+          <span class="text-zinc-300">
+            Level <span class="text-emerald-300 font-mono">{goblin?.level || 1}</span>
+          </span>
+          <span class="font-mono text-zinc-400">
+            {goblin?.xp || 0} / {goblin?.xp_to_next_level || 200} XP
+          </span>
+        </div>
+        <div class="w-full h-2 bg-[#06090d] rounded-full overflow-hidden border border-white/[0.06]">
+          <div
+            class="h-full bg-gradient-to-r from-emerald-500 via-teal-400 to-amber-300 rounded-full transition-all duration-500"
+            style="width: {xpPercent}%;"
+          ></div>
+        </div>
+      </div>
+
+      <!-- Tactile Companion Action Bar -->
+      <div class="grid grid-cols-4 gap-2">
+        <button
+          type="button"
+          onclick={handleQuickPet}
+          class="flex flex-col items-center justify-center gap-1 py-2.5 px-2 rounded-2xl bg-white/[0.04] hover:bg-rose-500/14 border border-white/[0.08] hover:border-rose-400/35 text-zinc-200 hover:text-rose-200 text-[11px] font-bold transition-all cursor-pointer active:scale-95"
         >
-          <Activity class="w-3.5 h-3.5 text-emerald-400" />
-          <span>Biometrics & BLE</span>
+          <Heart class="w-4 h-4 text-rose-400" />
+          <span>Pet</span>
+        </button>
+
+        <button
+          type="button"
+          onclick={() => (showSnackPouch = !showSnackPouch)}
+          class="relative flex flex-col items-center justify-center gap-1 py-2.5 px-2 rounded-2xl border text-[11px] font-bold transition-all cursor-pointer active:scale-95 {showSnackPouch
+            ? 'bg-amber-500/18 border-amber-400/45 text-amber-200'
+            : 'bg-white/[0.04] hover:bg-amber-500/14 border-white/[0.08] hover:border-amber-400/35 text-zinc-200 hover:text-amber-200'}"
+        >
+          {#if totalSnacksCount > 0}
+            <span class="absolute top-1.5 right-1.5 min-w-[16px] h-4 px-1 rounded-full bg-amber-400 text-zinc-950 font-mono text-[10px] font-extrabold flex items-center justify-center leading-none">
+              {totalSnacksCount}
+            </span>
+          {/if}
+          <Cookie class="w-4 h-4 text-amber-400" />
+          <span>Snacks</span>
+        </button>
+
+        <a
+          href="/quests?tab=armory"
+          class="flex flex-col items-center justify-center gap-1 py-2.5 px-2 rounded-2xl bg-white/[0.04] hover:bg-emerald-500/14 border border-white/[0.08] hover:border-emerald-400/35 text-zinc-200 hover:text-emerald-200 text-[11px] font-bold transition-all"
+        >
+          <Swords class="w-4 h-4 text-emerald-400" />
+          <span>Armory</span>
         </a>
-      </div>
 
-      <!-- Goblin Pet Avatar Component -->
-      <div class="my-auto z-10">
-        <GoblinAvatar />
-      </div>
-
-      <!-- Quick Action Buttons -->
-      <div class="grid grid-cols-2 gap-3 w-full mt-4 z-10">
-        <a 
+        <a
           href="/chat"
-          class="flex items-center justify-center gap-2 p-2.5 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/30 text-emerald-300 text-xs font-bold transition-all"
+          class="flex flex-col items-center justify-center gap-1 py-2.5 px-2 rounded-2xl bg-white/[0.04] hover:bg-sky-500/14 border border-white/[0.08] hover:border-sky-400/35 text-zinc-200 hover:text-sky-200 text-[11px] font-bold transition-all"
         >
-          <MessageSquare class="w-4 h-4" />
-          <span>Talk with Gribble</span>
+          <MessageSquare class="w-4 h-4 text-sky-400" />
+          <span>Chat</span>
         </a>
+      </div>
 
-        <a 
-          href="/vision"
-          class="flex items-center justify-center gap-2 p-2.5 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/30 text-amber-300 text-xs font-bold transition-all"
-        >
-          <Utensils class="w-4 h-4" />
-          <span>Feed Gribble</span>
-        </a>
+      <!-- Expandable Snack Pouch -->
+      {#if showSnackPouch}
+        <div class="cavern-inset rounded-2xl p-3 space-y-2.5">
+          <div class="flex items-center justify-between">
+            <span class="text-[11px] font-bold uppercase tracking-wider text-amber-300">Gribble’s Snack Pouch</span>
+            <a href="/quests?tab=armory" class="text-[11px] font-bold text-emerald-400 hover:underline">
+              Buy More →
+            </a>
+          </div>
+          {#if ownedSnacks.length === 0}
+            <p class="text-xs text-zinc-400 py-1">
+              Pouch is empty! Visit the <a href="/quests?tab=armory" class="text-amber-300 underline font-semibold">Armory Shop</a> to grab truffles & elixirs with your gold.
+            </p>
+          {:else}
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              {#each ownedSnacks as snack (snack.id)}
+                <button
+                  type="button"
+                  onclick={() => feedGoblinSnack(snack.id)}
+                  class="flex items-center justify-between p-2.5 rounded-xl bg-white/[0.04] hover:bg-amber-500/14 border border-white/[0.08] hover:border-amber-400/35 text-left transition-all cursor-pointer active:scale-95"
+                >
+                  <div class="min-w-0">
+                    <div class="text-xs font-bold text-zinc-100 truncate">{snack.name}</div>
+                    <div class="text-[10px] text-emerald-300 font-mono">{snack.tagline}</div>
+                  </div>
+                  <span class="ml-2 shrink-0 px-2 py-0.5 rounded-lg bg-amber-500/15 text-amber-300 font-mono text-[11px] font-bold">
+                    ×{snack.quantity}
+                  </span>
+                </button>
+              {/each}
+            </div>
+          {/if}
+        </div>
+      {/if}
+
+      <!-- 7-Day Cavern Streak Rhythm -->
+      <div class="cavern-inset rounded-2xl p-3.5 space-y-2.5">
+        <div class="flex items-center justify-between">
+          <span class="text-[11px] font-bold text-zinc-300 flex items-center gap-1.5">
+            <Flame class="w-3.5 h-3.5 text-orange-400" />
+            <span>Weekly Cavern Rhythm</span>
+          </span>
+          <span class="text-[11px] font-mono font-bold text-orange-300">
+            {goblin?.streak_days ?? 0} day streak
+          </span>
+        </div>
+        <div class="grid grid-cols-7 gap-1.5">
+          {#each weekStreakDots as d}
+            <div class="flex flex-col items-center gap-1">
+              <div
+                class="w-full h-7 rounded-xl border flex items-center justify-center transition-all {d.isLit
+                  ? 'bg-gradient-to-b from-amber-400/25 to-orange-500/20 border-amber-400/45 text-amber-300 shadow-[0_0_12px_rgba(245,166,35,0.2)]'
+                  : d.isToday
+                    ? 'bg-emerald-500/10 border-emerald-400/40 text-emerald-300'
+                    : 'bg-white/[0.02] border-white/[0.06] text-zinc-600'}"
+              >
+                {#if d.isLit}
+                  <Flame class="w-3.5 h-3.5" />
+                {:else}
+                  <span class="w-1.5 h-1.5 rounded-full {d.isToday ? 'bg-emerald-400 animate-pulse' : 'bg-zinc-700'}"></span>
+                {/if}
+              </div>
+              <span class="text-[10px] font-mono font-bold {d.isToday ? 'text-emerald-300' : 'text-zinc-500'}">
+                {d.label}
+              </span>
+            </div>
+          {/each}
+        </div>
       </div>
     </div>
 
-    <!-- Right Side: Garmin Live Biometrics Grid -->
-    <div class="lg:col-span-7 flex flex-col gap-4">
-      <div class="grid grid-cols-2 sm:grid-cols-2 gap-3.5">
+    <!-- RIGHT: TODAY'S VITALITY, DAILY RITUALS & ACTIVE BOUNTIES -->
+    <div class="xl:col-span-7 flex flex-col gap-5">
+      <!-- 2x2 Vitality Gauges -->
+      <div class="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
         <BiometricGauge
           label="Body Battery"
           value={bio?.body_battery || 0}
           max={100}
           unit="%"
-          subtitle={bio && bio.body_battery > 0 ? "Energy Reserves" : "No Sync Data"}
+          subtitle={bio && bio.body_battery > 0 ? 'Energy Reserves' : 'Tap Quick Vitals or Sync'}
           color="emerald"
-          icon="⚡"
+          iconKey="battery"
         />
 
         <BiometricGauge
           label="Daily Steps"
           value={bio?.steps || 0}
           max={bio?.step_goal || 10000}
-          unit={`/ ${bio?.step_goal || 10000}`}
-          subtitle={bio && bio.steps > 0 ? `${Math.round(((bio.steps) / (bio?.step_goal || 10000)) * 100)}% Goal Reached` : "0% Goal Reached"}
+          unit={`/ ${((bio?.step_goal || 10000) / 1000).toFixed(0)}k`}
+          subtitle={bio && bio.steps > 0
+            ? `${Math.round((bio.steps / (bio.step_goal || 10000)) * 100)}% of daily goal`
+            : 'Ready to walk'}
           color="cyan"
-          icon="👟"
+          iconKey="steps"
         />
+
+        <a href="/sleep" class="block">
+          <BiometricGauge
+            label="Sleep Score"
+            value={bio?.sleep_score || 0}
+            max={100}
+            unit="/100"
+            subtitle={bio && bio.sleep_score > 0
+              ? bio.sleep_score >= 80
+                ? 'Restorative Night'
+                : 'Fair Recovery'
+              : 'Open Sleep Lab'}
+            color="purple"
+            iconKey="sleep"
+          />
+        </a>
 
         <BiometricGauge
           label="Stress Level"
           value={bio?.stress_level || 0}
           max={100}
-          subtitle={bio && bio.stress_level > 0 ? (bio.stress_level < 35 ? 'Low / Restful' : 'High Autonomic Load') : "No Sync Data"}
-          color={bio && bio.stress_level > 50 ? 'rose' : 'emerald'}
-          icon="🧘"
+          subtitle={bio && bio.stress_level > 0
+            ? bio.stress_level < 35
+              ? `Calm • RHR ${bio.resting_hr || '--'} bpm`
+              : `Elevated • RHR ${bio.resting_hr || '--'} bpm`
+            : 'No Stress Data'}
+          color={bio && bio.stress_level > 50 ? 'rose' : 'gold'}
+          iconKey="stress"
         />
-
-        <a href="/sleep" class="block group">
-          <BiometricGauge
-            label="Sleep Score"
-            value={bio?.sleep_score || 0}
-            max={100}
-            subtitle={bio && bio.sleep_score > 0 ? (bio.sleep_score >= 80 ? "Excellent Recovery" : "Fair Recovery") : "No Sync Data"}
-            color="purple"
-            icon="🌙"
-          />
-        </a>
       </div>
 
-      <!-- Sleep Architecture & Advisor Quick Banner -->
-      <div class="bg-gradient-to-r from-indigo-950/40 via-zinc-900 to-purple-950/30 border border-indigo-500/30 hover:border-indigo-500/50 rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 transition-all">
-        <div class="flex items-center gap-3 min-w-0 flex-1">
-          <div class="w-10 h-10 rounded-xl bg-indigo-500/20 text-indigo-300 border border-indigo-500/40 flex items-center justify-center text-lg shadow-[0_0_12px_rgba(99,102,241,0.2)] shrink-0">
-            🌙
-          </div>
-          <div class="min-w-0 flex-1">
-            <div class="flex flex-wrap items-center gap-2">
-              <h4 class="text-sm font-bold text-zinc-100">Sleep Architecture & Advisor</h4>
-              <span class="text-[10px] px-2 py-0.5 rounded-full font-bold bg-indigo-500/20 text-indigo-300 border border-indigo-500/40 uppercase tracking-wider shrink-0">
-                Circadian AI
+      <!-- DAILY RITUALS STRIP (One-Tap Micro-Habits Loop) -->
+      <div class="cavern-card rounded-3xl p-4 sm:p-5 space-y-3.5">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h2 class="font-display text-base sm:text-lg font-bold text-zinc-50 flex items-center gap-2">
+              <span>Daily Cavern Rituals</span>
+              <span class="font-mono text-[11px] px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-300 border border-emerald-400/25">
+                {ritualsDoneCount} / {DAILY_RITUALS.length}
               </span>
-            </div>
-            <span class="text-xs text-zinc-400 mt-0.5 block break-words">Deep & REM hypnograms, multi-night history, sleep debt, and bedtime coaching.</span>
+            </h2>
+            <p class="text-xs text-zinc-400">One-tap check-ins that fuel Gribble, earn gold & protect your streak.</p>
           </div>
+          <span class="text-[11px] font-bold text-amber-300 font-mono flex items-center gap-1">
+            <Sparkles class="w-3.5 h-3.5" />
+            +XP & Gold
+          </span>
         </div>
 
-        <a 
-          href="/sleep" 
-          class="px-3.5 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-zinc-100 font-bold text-xs flex items-center gap-1.5 transition-all shadow-md shadow-indigo-600/30 shrink-0 self-end sm:self-center"
-        >
-          <span>Sleep Advisor</span>
-          <ChevronRight class="w-3.5 h-3.5" />
-        </a>
-      </div>
-
-      <!-- CARIT Cognitive Readiness Quick Banner -->
-      <div class="bg-gradient-to-r from-indigo-950/40 via-zinc-900 to-indigo-950/30 border border-indigo-500/30 hover:border-indigo-500/50 rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 transition-all">
-        <div class="flex items-center gap-3 min-w-0 flex-1">
-          <div class="w-10 h-10 rounded-xl bg-indigo-500/20 text-indigo-300 border border-indigo-500/40 flex items-center justify-center text-lg shadow-[0_0_12px_rgba(99,102,241,0.2)] shrink-0">
-            🧠
-          </div>
-          <div class="min-w-0 flex-1">
-            <div class="flex flex-wrap items-center gap-2">
-              <h4 class="text-sm font-bold text-zinc-100">CARIT Motor Inhibition</h4>
-              <span class="text-[10px] px-2 py-0.5 rounded-full font-bold {todayCarit?.hasCompletedToday ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40' : 'bg-indigo-500/20 text-indigo-300 border border-indigo-500/40'} uppercase tracking-wider shrink-0">
-                {todayCarit?.hasCompletedToday ? `Score ${todayCarit.latestScore}/100` : 'Daily Test'}
-              </span>
-            </div>
-            <span class="text-xs text-zinc-400 mt-0.5 block break-words">
-              {todayCarit?.hasCompletedToday 
-                ? `Last test: ${todayCarit.latestMeanRtMs?.toFixed(0)}ms RT • ${((todayCarit.latestInhibitionAcc || 0) * 100).toFixed(0)}% inhibition control` 
-                : 'Test your motor reaction speed and executive inhibitory control (~75s).'}
-            </span>
-          </div>
-        </div>
-
-        <a 
-          href="/carit" 
-          class="px-3.5 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-zinc-100 font-bold text-xs flex items-center gap-1.5 transition-all shadow-md shadow-indigo-600/30 shrink-0 self-end sm:self-center"
-        >
-          <span>{todayCarit?.hasCompletedToday ? 'Retest' : 'Start Test'}</span>
-          <ChevronRight class="w-3.5 h-3.5" />
-        </a>
-      </div>
-
-      <!-- FACENAME Associative Memory Quick Banner -->
-      <div class="bg-gradient-to-r from-purple-950/40 via-zinc-900 to-purple-950/30 border border-purple-500/30 hover:border-purple-500/50 rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 transition-all">
-        <div class="flex items-center gap-3 min-w-0 flex-1">
-          <div class="w-10 h-10 rounded-xl bg-purple-500/20 text-purple-300 border border-purple-500/40 flex items-center justify-center text-lg shadow-[0_0_12px_rgba(168,85,247,0.2)] shrink-0">
-            🧩
-          </div>
-          <div class="min-w-0 flex-1">
-            <div class="flex flex-wrap items-center gap-2">
-              <h4 class="text-sm font-bold text-zinc-100">FACENAME Associative Memory</h4>
-              <span class="text-[10px] px-2 py-0.5 rounded-full font-bold {todayFaceName?.hasCompletedToday ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40' : 'bg-purple-500/20 text-purple-300 border border-purple-500/40'} uppercase tracking-wider shrink-0">
-                {todayFaceName?.hasCompletedToday ? `Score ${todayFaceName.latestScore}/100` : 'Daily Test'}
-              </span>
-            </div>
-            <span class="text-xs text-zinc-400 mt-0.5 block break-words">
-              {todayFaceName?.hasCompletedToday 
-                ? `Last test: ${((todayFaceName.latestRecallAccuracy || 0) * 100).toFixed(0)}% Recall • ${todayFaceName.latestRecallRtMs?.toFixed(0)}ms retrieval latency` 
-                : 'Study face-name pairs, complete speed distractor, and test recall (~90s).'}
-            </span>
-          </div>
-        </div>
-
-        <a 
-          href="/facename" 
-          class="px-3.5 py-1.5 rounded-xl bg-purple-600 hover:bg-purple-500 text-zinc-100 font-bold text-xs flex items-center gap-1.5 transition-all shadow-md shadow-purple-600/30 shrink-0 self-end sm:self-center"
-        >
-          <span>{todayFaceName?.hasCompletedToday ? 'Retest' : 'Start Test'}</span>
-          <ChevronRight class="w-3.5 h-3.5" />
-        </a>
-      </div>
-
-      <!-- VISMOTOR Visuomotor Speed Quick Banner -->
-      <div class="bg-gradient-to-r from-cyan-950/40 via-zinc-900 to-cyan-950/30 border border-cyan-500/30 hover:border-cyan-500/50 rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 transition-all">
-        <div class="flex items-center gap-3 min-w-0 flex-1">
-          <div class="w-10 h-10 rounded-xl bg-cyan-500/20 text-cyan-300 border border-cyan-500/40 flex items-center justify-center text-lg shadow-[0_0_12px_rgba(6,182,212,0.2)] shrink-0">
-            ⚡
-          </div>
-          <div class="min-w-0 flex-1">
-            <div class="flex flex-wrap items-center gap-2">
-              <h4 class="text-sm font-bold text-zinc-100">VISMOTOR Choice Reaction</h4>
-              <span class="text-[10px] px-2 py-0.5 rounded-full font-bold {todayVismotor?.hasCompletedToday ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40' : 'bg-cyan-500/20 text-cyan-300 border border-cyan-500/40'} uppercase tracking-wider shrink-0">
-                {todayVismotor?.hasCompletedToday ? `Score ${todayVismotor.latestScore}/100` : 'Daily Test'}
-              </span>
-            </div>
-            <span class="text-xs text-zinc-400 mt-0.5 block break-words">
-              {todayVismotor?.hasCompletedToday 
-                ? `Last test: ${todayVismotor.latestMeanRtMs?.toFixed(0)}ms RT • ${((todayVismotor.latestAccuracy || 0) * 100).toFixed(0)}% choice accuracy` 
-                : 'Test visual processing speed and left vs right spatial choice reaction (~60s).'}
-            </span>
-          </div>
-        </div>
-
-        <a 
-          href="/vismotor" 
-          class="px-3.5 py-1.5 rounded-xl bg-cyan-600 hover:bg-cyan-500 text-zinc-100 font-bold text-xs flex items-center gap-1.5 transition-all shadow-md shadow-cyan-600/30 shrink-0 self-end sm:self-center"
-        >
-          <span>{todayVismotor?.hasCompletedToday ? 'Retest' : 'Start Test'}</span>
-          <ChevronRight class="w-3.5 h-3.5" />
-        </a>
-      </div>
-
-      <!-- Quick Biometric Summary Banner -->
-      <div class="bg-zinc-900/90 border border-zinc-800 rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-        <div class="flex items-center gap-3 min-w-0 flex-1">
-          <div class="w-10 h-10 rounded-xl bg-emerald-500/20 text-emerald-400 flex items-center justify-center font-bold shrink-0">
-            💓
-          </div>
-          <div class="min-w-0 flex-1">
-            <span class="text-xs text-zinc-400 font-semibold block truncate">Heart Rate & HRV Status</span>
-            <span class="text-xs sm:text-sm font-bold text-zinc-200 block break-words">
-              Resting: {bio?.resting_hr || 0} bpm • HRV: {bio?.hrv_status || 'No Data'} {bio && bio.hrv_rmssd > 0 ? `(${bio.hrv_rmssd} ms)` : ''}
-            </span>
-          </div>
-        </div>
-
-        <a 
-          href="/biometrics" 
-          class="flex items-center gap-1 text-xs text-emerald-400 font-bold hover:underline shrink-0 self-end sm:self-center"
-        >
-          <span>Graphs</span>
-          <ChevronRight class="w-4 h-4" />
-        </a>
-      </div>
-
-      <!-- SuperTonic Guided Yoga Studio Quick Banner -->
-      <div class="bg-gradient-to-r from-purple-950/40 via-zinc-900 to-emerald-950/30 border border-purple-500/30 hover:border-purple-500/50 rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 transition-all">
-        <div class="flex items-center gap-3 min-w-0 flex-1">
-          <div class="w-10 h-10 rounded-xl bg-purple-500/20 text-purple-300 border border-purple-500/40 flex items-center justify-center text-lg shrink-0">
-            🧘‍♀️
-          </div>
-          <div class="min-w-0 flex-1">
-            <div class="flex flex-wrap items-center gap-2">
-              <h4 class="text-sm font-bold text-zinc-100">SuperTonic Guided Yoga</h4>
-              <span class="text-[10px] px-2 py-0.5 rounded-full font-bold bg-purple-500/20 text-purple-300 border border-purple-500/40 uppercase tracking-wider shrink-0">
-                8 Poses
-              </span>
-            </div>
-            <span class="text-xs text-zinc-400 mt-0.5 block break-words">Neural TTS spoken guidance, posture cues, and mindful flow.</span>
-          </div>
-        </div>
-
-        <a 
-          href="/yoga" 
-          class="px-3.5 py-1.5 rounded-xl bg-purple-600 hover:bg-purple-500 text-zinc-100 font-bold text-xs flex items-center gap-1.5 transition-all shadow-md shadow-purple-600/30 shrink-0 self-end sm:self-center"
-        >
-          <span>Start Flow</span>
-          <ChevronRight class="w-3.5 h-3.5" />
-        </a>
-      </div>
-
-      <!-- SuperTonic Guided Meditation Sanctuary Quick Banner -->
-      <div class="bg-gradient-to-r from-cyan-950/40 via-zinc-900 to-emerald-950/30 border border-cyan-500/30 hover:border-cyan-500/50 rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 transition-all">
-        <div class="flex items-center gap-3 min-w-0 flex-1">
-          <div class="w-10 h-10 rounded-xl bg-cyan-500/20 text-cyan-300 border border-cyan-500/40 flex items-center justify-center text-lg shrink-0">
-            🧘‍♂️
-          </div>
-          <div class="min-w-0 flex-1">
-            <div class="flex flex-wrap items-center gap-2">
-              <h4 class="text-sm font-bold text-zinc-100">Guided Meditation Sanctuary</h4>
-              <span class="text-[10px] px-2 py-0.5 rounded-full font-bold bg-cyan-500/20 text-cyan-300 border border-cyan-500/40 uppercase tracking-wider shrink-0">
-                4 Practices
-              </span>
-            </div>
-            <span class="text-xs text-zinc-400 mt-0.5 block break-words">Box breathing, 5-4-3-2-1 grounding, Leaves on a Stream, & Yoga Nidra body scan.</span>
-          </div>
-        </div>
-
-        <a 
-          href="/meditation" 
-          class="px-3.5 py-1.5 rounded-xl bg-cyan-600 hover:bg-cyan-500 text-zinc-950 font-black text-xs flex items-center gap-1.5 transition-all shadow-md shadow-cyan-600/30 shrink-0 self-end sm:self-center"
-        >
-          <span>Meditate</span>
-          <ChevronRight class="w-3.5 h-3.5" />
-        </a>
-      </div>
-
-      <!-- Habits, Food & Emotional Calendar Banner -->
-      <div class="bg-gradient-to-r from-amber-950/30 via-zinc-900 to-indigo-950/30 border border-amber-500/30 hover:border-amber-500/50 rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 transition-all">
-        <div class="flex items-center gap-3 min-w-0 flex-1">
-          <div class="w-10 h-10 rounded-xl bg-amber-500/20 text-amber-300 border border-amber-500/40 flex items-center justify-center text-lg shrink-0">
-            📅
-          </div>
-          <div class="min-w-0 flex-1">
-            <div class="flex flex-wrap items-center gap-2">
-              <h4 class="text-sm font-bold text-zinc-100">Habits, Food & Mood Calendar</h4>
-              <span class="text-[10px] px-2 py-0.5 rounded-full font-bold bg-amber-500/20 text-amber-300 border border-amber-500/40 uppercase tracking-wider shrink-0">
-                Daily Timeline
-              </span>
-            </div>
-            <span class="text-xs text-zinc-400 mt-0.5 block break-words">Log meals, macronutrients, subjective stress check-ins, and view monthly activity timeline.</span>
-          </div>
-        </div>
-
-        <a 
-          href="/journal" 
-          class="px-3.5 py-1.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-zinc-950 font-black text-xs flex items-center gap-1.5 transition-all shadow-md shadow-amber-500/30 shrink-0 self-end sm:self-center"
-        >
-          <span>Journal</span>
-          <ChevronRight class="w-3.5 h-3.5" />
-        </a>
-      </div>
-
-      <!-- Active Quests Preview -->
-      <div class="space-y-3">
-        <div class="flex items-center justify-between">
-          <h3 class="text-sm font-bold text-zinc-200 flex items-center gap-2">
-            <span>📜</span> Active Goblin Quests
-          </h3>
-          <a href="/quests" class="text-xs text-amber-400 hover:underline font-bold">
-            View All ({(goblinState.quests || []).length})
-          </a>
-        </div>
-
-        <div class="space-y-2.5">
-          {#each activeQuests as quest (quest.id)}
-            <QuestCard {quest} />
+        <div class="grid grid-cols-2 sm:grid-cols-5 gap-2">
+          {#each DAILY_RITUALS as ritual (ritual.key)}
+            {@const done = goblinState.dailyRituals.includes(ritual.key)}
+            <button
+              type="button"
+              onclick={() => completeDailyRitual(ritual.key)}
+              class="rounded-2xl p-3 border text-left transition-all flex flex-col justify-between gap-2 cursor-pointer active:scale-95 {done
+                ? 'bg-emerald-500/14 border-emerald-400/40 shadow-[inset_0_1px_0_rgba(255,255,255,0.08)]'
+                : 'bg-[#090d12]/80 hover:bg-white/[0.05] border-white/[0.08] hover:border-amber-400/35'}"
+            >
+              <div class="flex items-center justify-between">
+                <div
+                  class="w-7 h-7 rounded-xl flex items-center justify-center {done
+                    ? 'bg-emerald-400 text-zinc-950'
+                    : 'bg-white/[0.06] text-zinc-300'}"
+                >
+                  {#if done}
+                    <Check class="w-4 h-4 stroke-[3]" />
+                  {:else if ritual.key === 'hydrate'}
+                    <Droplets class="w-3.5 h-3.5 text-sky-400" />
+                  {:else if ritual.key === 'breath'}
+                    <Wind class="w-3.5 h-3.5 text-indigo-400" />
+                  {:else if ritual.key === 'move'}
+                    <Flame class="w-3.5 h-3.5 text-emerald-400" />
+                  {:else if ritual.key === 'fuel'}
+                    <Utensils class="w-3.5 h-3.5 text-amber-400" />
+                  {:else}
+                    <HeartHandshake class="w-3.5 h-3.5 text-rose-400" />
+                  {/if}
+                </div>
+                <span class="font-mono text-[10px] font-bold {done ? 'text-emerald-300' : 'text-amber-300/90'}">
+                  {done ? 'Done' : `+${ritual.goldReward}g`}
+                </span>
+              </div>
+              <div>
+                <div class="text-xs font-bold {done ? 'text-emerald-200 line-through decoration-emerald-400/60' : 'text-zinc-100'} leading-tight">
+                  {ritual.shortLabel}
+                </div>
+                <div class="text-[10px] text-zinc-500 mt-0.5 font-mono">+{ritual.xpReward} XP</div>
+              </div>
+            </button>
           {/each}
         </div>
       </div>
 
-      <!-- Recent Garmin Workouts & Activities -->
-      {#if activities && activities.length > 0}
-        <div class="space-y-3">
-          <div class="flex items-center justify-between">
-            <h3 class="text-sm font-bold text-zinc-200 flex items-center gap-2">
-              <span class="text-emerald-400">⚡</span> Synced Garmin Workouts ({activities.length})
-            </h3>
-            <a href="/biometrics" class="text-xs text-emerald-400 hover:underline font-bold">
-              View In Depth
-            </a>
-          </div>
+      <!-- ACTIVE BOUNTIES PREVIEW -->
+      <div class="space-y-3">
+        <div class="flex items-center justify-between px-0.5">
+          <h2 class="font-display text-base sm:text-lg font-bold text-zinc-100 flex items-center gap-2">
+            <Swords class="w-4 h-4 text-amber-400" />
+            <span>Active Bounties</span>
+          </h2>
+          <a
+            href="/quests"
+            class="text-xs font-bold text-amber-300 hover:text-amber-200 flex items-center gap-1 transition-colors"
+          >
+            <span>Quest Board & Armory ({(goblinState.quests || []).length})</span>
+            <ChevronRight class="w-3.5 h-3.5" />
+          </a>
+        </div>
 
-          <div class="space-y-2">
-            {#each activities.slice(0, 3) as act (act.id)}
-              <div class="bg-zinc-900/90 border border-zinc-800 hover:border-emerald-500/40 rounded-2xl p-3.5 flex items-center justify-between gap-3 transition-all">
-                <div class="flex items-center gap-3 min-w-0 flex-1">
-                  <div class="w-9 h-9 rounded-xl bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 flex items-center justify-center font-bold text-sm shrink-0">
-                    {act.activity_type.toLowerCase().includes('run') ? '🏃' : act.activity_type.toLowerCase().includes('cyc') || act.activity_type.toLowerCase().includes('bike') ? '🚴' : act.activity_type.toLowerCase().includes('walk') ? '🚶' : '⚡'}
-                  </div>
-                  <div class="min-w-0 flex-1">
-                    <h4 class="text-sm font-bold text-zinc-200 truncate">{act.title || act.activity_type}</h4>
-                    <div class="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-zinc-400 mt-0.5">
-                      <span>{act.start_time.substring(0, 16)}</span>
-                      {#if act.distance_meters > 0}
-                        <span>• {(act.distance_meters / 1000).toFixed(2)} km</span>
-                      {/if}
-                      <span>• {Math.round(act.duration_sec / 60)} min</span>
-                    </div>
-                  </div>
-                </div>
-
-                <div class="flex items-center gap-3 text-right shrink-0">
-                  <div>
-                    <span class="text-xs font-bold text-amber-400 flex items-center gap-1 justify-end">
-                      <Flame class="w-3 h-3" /> {act.calories} kcal
-                    </span>
-                    <span class="text-[11px] text-rose-400 flex items-center gap-1 justify-end font-semibold mt-0.5">
-                      <Heart class="w-3 h-3" /> {act.avg_hr} bpm
-                    </span>
-                  </div>
-                </div>
-              </div>
+        {#if activeQuests.length > 0}
+          <div class="grid grid-cols-1 gap-3">
+            {#each activeQuests as quest (quest.id)}
+              <QuestCard {quest} />
             {/each}
           </div>
-        </div>
-      {/if}
+        {:else}
+          <div class="cavern-card rounded-2xl p-5 flex items-center justify-between gap-4">
+            <div>
+              <p class="text-sm font-bold text-zinc-100">All current bounties claimed!</p>
+              <p class="text-xs text-zinc-400 mt-0.5">Post a custom personal quest or spend your gold in Gribble’s Armory.</p>
+            </div>
+            <a
+              href="/quests"
+              class="shrink-0 px-3.5 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-zinc-950 font-extrabold text-xs"
+            >
+              Open Armory
+            </a>
+          </div>
+        {/if}
+      </div>
     </div>
   </div>
 
-  <!-- Bottom: MedGemma Biometric Health Coach Assessment -->
+  <!-- CURATED BENTO LAUNCHPAD (Replaces the 8 giant stacked rainbow banners!) -->
+  <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
+    <!-- Bento 1: Rest & Mindfulness -->
+    <div class="cavern-card rounded-3xl p-5 flex flex-col justify-between gap-4">
+      <div>
+        <div class="flex items-center justify-between mb-2">
+          <span class="text-[10px] font-bold uppercase tracking-[0.14em] text-indigo-300">Rest & Recovery</span>
+          <Moon class="w-4 h-4 text-indigo-400" />
+        </div>
+        <h3 class="font-display text-lg font-bold text-zinc-50">Mind & Body Sanctuary</h3>
+        <p class="text-xs text-zinc-400 mt-1 leading-relaxed">
+          Sleep stages, guided somatic yoga, breathwork visualizers, and confidential CBT reframing.
+        </p>
+      </div>
+      <div class="grid grid-cols-2 gap-2">
+        <a
+          href="/sleep"
+          class="flex items-center justify-between px-3 py-2 rounded-xl bg-indigo-500/10 hover:bg-indigo-500/18 border border-indigo-400/20 text-xs font-bold text-indigo-200 transition-colors"
+        >
+          <span>Sleep Lab</span>
+          <ChevronRight class="w-3.5 h-3.5" />
+        </a>
+        <a
+          href="/meditation"
+          class="flex items-center justify-between px-3 py-2 rounded-xl bg-sky-500/10 hover:bg-sky-500/18 border border-sky-400/20 text-xs font-bold text-sky-200 transition-colors"
+        >
+          <span>Breath</span>
+          <ChevronRight class="w-3.5 h-3.5" />
+        </a>
+        <a
+          href="/yoga"
+          class="flex items-center justify-between px-3 py-2 rounded-xl bg-emerald-500/10 hover:bg-emerald-500/18 border border-emerald-400/20 text-xs font-bold text-emerald-200 transition-colors"
+        >
+          <span>Yoga Flow</span>
+          <ChevronRight class="w-3.5 h-3.5" />
+        </a>
+        <a
+          href="/therapy"
+          class="flex items-center justify-between px-3 py-2 rounded-xl bg-teal-500/10 hover:bg-teal-500/18 border border-teal-400/20 text-xs font-bold text-teal-200 transition-colors"
+        >
+          <span>CBT Room</span>
+          <ChevronRight class="w-3.5 h-3.5" />
+        </a>
+      </div>
+    </div>
+
+    <!-- Bento 2: Cognitive Brain Gym -->
+    <div class="cavern-card rounded-3xl p-5 flex flex-col justify-between gap-4">
+      <div>
+        <div class="flex items-center justify-between mb-2">
+          <span class="text-[10px] font-bold uppercase tracking-[0.14em] text-purple-300">Cognitive Drills</span>
+          <Brain class="w-4 h-4 text-purple-400" />
+        </div>
+        <h3 class="font-display text-lg font-bold text-zinc-50">Brain Gym Readiness</h3>
+        <p class="text-xs text-zinc-400 mt-1 leading-relaxed">
+          60–90 second neuroscience tasks tracking reaction speed, memory recall, and focus control.
+        </p>
+      </div>
+      <div class="space-y-2">
+        <a
+          href="/carit"
+          class="flex items-center justify-between px-3 py-2 rounded-xl bg-white/[0.04] hover:bg-purple-500/15 border border-white/[0.08] hover:border-purple-400/30 text-xs font-bold text-zinc-200 transition-colors"
+        >
+          <span class="flex items-center gap-2">
+            <Brain class="w-3.5 h-3.5 text-purple-400" />
+            <span>CARIT Focus</span>
+          </span>
+          <span class="font-mono text-[11px] text-purple-300">
+            {todayCarit?.hasCompletedToday ? `${todayCarit.latestScore}/100` : 'Start →'}
+          </span>
+        </a>
+        <a
+          href="/facename"
+          class="flex items-center justify-between px-3 py-2 rounded-xl bg-white/[0.04] hover:bg-pink-500/15 border border-white/[0.08] hover:border-pink-400/30 text-xs font-bold text-zinc-200 transition-colors"
+        >
+          <span class="flex items-center gap-2">
+            <Sparkles class="w-3.5 h-3.5 text-pink-400" />
+            <span>Face-Name Memory</span>
+          </span>
+          <span class="font-mono text-[11px] text-pink-300">
+            {todayFaceName?.hasCompletedToday ? `${todayFaceName.latestScore}/100` : 'Start →'}
+          </span>
+        </a>
+        <a
+          href="/vismotor"
+          class="flex items-center justify-between px-3 py-2 rounded-xl bg-white/[0.04] hover:bg-cyan-500/15 border border-white/[0.08] hover:border-cyan-400/30 text-xs font-bold text-zinc-200 transition-colors"
+        >
+          <span class="flex items-center gap-2">
+            <Zap class="w-3.5 h-3.5 text-cyan-400" />
+            <span>Visuomotor Reflex</span>
+          </span>
+          <span class="font-mono text-[11px] text-cyan-300">
+            {todayVismotor?.hasCompletedToday ? `${todayVismotor.latestScore}/100` : 'Start →'}
+          </span>
+        </a>
+      </div>
+    </div>
+
+    <!-- Bento 3: Workouts, Meals & Daily Timeline -->
+    <div class="cavern-card rounded-3xl p-5 flex flex-col justify-between gap-4">
+      <div>
+        <div class="flex items-center justify-between mb-2">
+          <span class="text-[10px] font-bold uppercase tracking-[0.14em] text-amber-300">Activity & Fuel</span>
+          <Flame class="w-4 h-4 text-amber-400" />
+        </div>
+        <h3 class="font-display text-lg font-bold text-zinc-50">Recent Expeditions</h3>
+      </div>
+
+      {#if activities.length > 0}
+        <div class="space-y-2">
+          {#each activities.slice(0, 2) as act (act.id)}
+            <a
+              href="/biometrics"
+              class="flex items-center justify-between gap-2.5 p-2.5 rounded-xl bg-white/[0.03] hover:bg-white/[0.06] border border-white/[0.07] transition-colors"
+            >
+              <div class="min-w-0">
+                <div class="text-xs font-bold text-zinc-100 truncate">{act.title || act.activity_type}</div>
+                <div class="text-[10px] text-zinc-400 font-mono mt-0.5">
+                  {Math.round(act.duration_sec / 60)}m{#if act.distance_meters > 0} • {(act.distance_meters / 1000).toFixed(1)} km{/if}
+                </div>
+              </div>
+              <div class="text-right shrink-0 font-mono">
+                <div class="text-[11px] font-bold text-amber-300">{act.calories} kcal</div>
+                <div class="text-[10px] text-rose-300">{act.avg_hr} bpm</div>
+              </div>
+            </a>
+          {/each}
+        </div>
+      {:else}
+        <p class="text-xs text-zinc-400 leading-relaxed">
+          Sync your Garmin watch via BLE or USB to turn real workouts into Goblin XP & GPS maps.
+        </p>
+      {/if}
+
+      <div class="grid grid-cols-2 gap-2">
+        <a
+          href="/vision"
+          class="flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl bg-amber-500/12 hover:bg-amber-500/20 border border-amber-400/25 text-xs font-bold text-amber-200 transition-colors"
+        >
+          <Utensils class="w-3.5 h-3.5" />
+          <span>Log Meal</span>
+        </a>
+        <a
+          href="/journal"
+          class="flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl bg-white/[0.05] hover:bg-white/[0.09] border border-white/[0.1] text-xs font-bold text-zinc-200 transition-colors"
+        >
+          <Calendar class="w-3.5 h-3.5" />
+          <span>Journal</span>
+        </a>
+      </div>
+    </div>
+  </div>
+
+  <!-- CLINICAL READINESS COACH -->
   <MedGemmaCard />
 </div>
+
+<!-- QUICK VITALITY CHECK-IN MODAL -->
+{#if showCheckinModal}
+  <!-- svelte-ignore a11y_click_events_have_key_events -->
+  <!-- svelte-ignore a11y_no_static_element_interactions -->
+  <div
+    class="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4"
+    onclick={(e) => {
+      if (e.target === e.currentTarget) showCheckinModal = false;
+    }}
+    role="dialog"
+    tabindex="-1"
+    aria-modal="true"
+  >
+    <div class="w-full max-w-md cavern-card rounded-3xl p-5 sm:p-6 space-y-4">
+      <div class="flex items-center justify-between border-b border-white/[0.08] pb-3">
+        <div>
+          <h3 class="font-display text-lg font-bold text-zinc-50">Quick Vitality Check-in</h3>
+          <p class="text-xs text-zinc-400">Manually log today’s numbers when away from your watch</p>
+        </div>
+        <button
+          type="button"
+          onclick={() => (showCheckinModal = false)}
+          class="w-8 h-8 rounded-xl bg-white/[0.05] hover:bg-white/[0.1] flex items-center justify-center text-zinc-400 hover:text-zinc-100 cursor-pointer"
+        >
+          <X class="w-4 h-4" />
+        </button>
+      </div>
+
+      <div class="space-y-3.5 text-xs">
+        <div>
+          <div class="flex justify-between font-bold mb-1">
+            <label for="ci-bb" class="text-zinc-300">Body Battery</label>
+            <span class="font-mono text-emerald-300">{checkinBattery}%</span>
+          </div>
+          <input id="ci-bb" type="range" min="5" max="100" bind:value={checkinBattery} class="w-full accent-emerald-400" />
+        </div>
+
+        <div>
+          <div class="flex justify-between font-bold mb-1">
+            <label for="ci-sleep" class="text-zinc-300">Sleep Score</label>
+            <span class="font-mono text-indigo-300">{checkinSleep}/100</span>
+          </div>
+          <input id="ci-sleep" type="range" min="20" max="100" bind:value={checkinSleep} class="w-full accent-indigo-400" />
+        </div>
+
+        <div>
+          <div class="flex justify-between font-bold mb-1">
+            <label for="ci-stress" class="text-zinc-300">Stress Index</label>
+            <span class="font-mono text-amber-300">{checkinStress}/100</span>
+          </div>
+          <input id="ci-stress" type="range" min="5" max="95" bind:value={checkinStress} class="w-full accent-amber-400" />
+        </div>
+
+        <div class="grid grid-cols-2 gap-3">
+          <div>
+            <label for="ci-steps" class="text-zinc-400 font-semibold block mb-1">Steps Today</label>
+            <input
+              id="ci-steps"
+              type="number"
+              min="0"
+              max="60000"
+              bind:value={checkinSteps}
+              class="w-full bg-[#090d12] border border-white/[0.1] rounded-xl px-3 py-2 text-sm font-mono text-zinc-100 focus:outline-none focus:border-emerald-400/50"
+            />
+          </div>
+          <div>
+            <label for="ci-rhr" class="text-zinc-400 font-semibold block mb-1">Resting HR (bpm)</label>
+            <input
+              id="ci-rhr"
+              type="number"
+              min="35"
+              max="120"
+              bind:value={checkinRhr}
+              class="w-full bg-[#090d12] border border-white/[0.1] rounded-xl px-3 py-2 text-sm font-mono text-zinc-100 focus:outline-none focus:border-emerald-400/50"
+            />
+          </div>
+        </div>
+      </div>
+
+      <div class="flex justify-end gap-2 pt-2">
+        <button
+          type="button"
+          onclick={() => (showCheckinModal = false)}
+          class="px-4 py-2 rounded-xl text-xs font-bold text-zinc-400 hover:text-zinc-200 cursor-pointer"
+        >
+          Cancel
+        </button>
+        <button
+          type="button"
+          disabled={isSavingCheckin}
+          onclick={submitVitalityCheckin}
+          class="px-5 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-zinc-950 font-extrabold text-xs transition-all cursor-pointer disabled:opacity-50"
+        >
+          {isSavingCheckin ? 'Saving...' : 'Save & Fuel Gribble'}
+        </button>
+      </div>
+    </div>
+  </div>
+{/if}

@@ -288,16 +288,16 @@
   }
 </script>
 
-<div class="bg-gradient-to-r from-zinc-900 via-zinc-900 to-amber-950/20 border border-amber-500/30 rounded-3xl p-5 md:p-6 shadow-xl space-y-4">
+<div class="cavern-card rounded-3xl p-5 md:p-6 space-y-4">
   <!-- Header with Device Info & Primary Action Buttons -->
-  <div class="flex flex-col lg:flex-row lg:items-center justify-between gap-4 border-b border-zinc-800/80 pb-4">
+  <div class="flex flex-col lg:flex-row lg:items-center justify-between gap-4 border-b border-white/[0.07] pb-4">
     <div class="flex items-center gap-3.5 min-w-0 flex-1">
-      <div class="w-12 h-12 rounded-2xl bg-amber-500/20 text-amber-400 border border-amber-500/40 flex items-center justify-center shadow-[0_0_15px_rgba(245,158,11,0.2)] shrink-0">
+      <div class="w-12 h-12 rounded-2xl bg-amber-500/15 text-amber-300 border border-amber-400/30 flex items-center justify-center shrink-0">
         <Watch class="w-6 h-6" />
       </div>
       <div class="min-w-0 flex-1">
         <div class="flex flex-wrap items-center gap-2">
-          <h3 class="text-lg font-bold text-zinc-100 truncate">
+          <h3 class="font-display text-lg font-bold text-zinc-50 truncate">
             {pairedDevice ? pairedDevice.device_name : 'No Garmin Watch Paired'}
           </h3>
           <div class="flex flex-wrap items-center gap-1.5">

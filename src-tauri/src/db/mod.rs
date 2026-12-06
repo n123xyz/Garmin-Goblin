@@ -403,6 +403,28 @@ pub fn init_db(app_handle: &tauri::AppHandle) -> Result<Connection, String> {
     let _ = conn.execute("CREATE INDEX IF NOT EXISTS idx_financial_stress_records_date ON financial_stress_records(date)", []);
     let _ = conn.execute("CREATE INDEX IF NOT EXISTS idx_financial_stress_records_timestamp ON financial_stress_records(timestamp)", []);
 
+    // Goblin Armory & Companion Inventory table
+    let _ = conn.execute("CREATE TABLE IF NOT EXISTS goblin_inventory (
+        item_id TEXT PRIMARY KEY,
+        slot TEXT NOT NULL,
+        quantity INTEGER NOT NULL DEFAULT 1,
+        is_equipped BOOLEAN NOT NULL DEFAULT 0,
+        purchased_at DATETIME DEFAULT CURRENT_TIMESTAMP
+    )", []);
+
+    // Daily Rituals & Streak Check-ins table
+    let _ = conn.execute("CREATE TABLE IF NOT EXISTS daily_rituals (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        date TEXT NOT NULL,
+        ritual_key TEXT NOT NULL,
+        completed_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+        UNIQUE(date, ritual_key)
+    )", []);
+    let _ = conn.execute("CREATE INDEX IF NOT EXISTS idx_daily_rituals_date ON daily_rituals(date)", []);
+
+    // Support custom user-created quests
+    let _ = conn.execute("ALTER TABLE goblin_quests ADD COLUMN is_custom BOOLEAN NOT NULL DEFAULT 0", []);
+
     // Seed default initial biometrics & quests if tables are empty
     seed_initial_data(&conn)?;
 
@@ -467,6 +489,21 @@ fn seed_initial_data(conn: &Connection) -> Result<(), String> {
          WHERE sleep_rem_sec > 6500 AND sleep_deep_sec < 4500 AND sleep_score >= 80",
         [],
     );
+
+    // Seed starter purse & welcome snack for brand-new profiles
+    let inv_count: i32 = conn
+        .query_row("SELECT count(*) FROM goblin_inventory", [], |row| row.get(0))
+        .unwrap_or(0);
+    if inv_count == 0 {
+        let _ = conn.execute(
+            "UPDATE goblin_profile SET gold = 75 WHERE id = 1 AND level = 1 AND xp = 0 AND gold = 0",
+            [],
+        );
+        let _ = conn.execute(
+            "INSERT OR IGNORE INTO goblin_inventory (item_id, slot, quantity, is_equipped) VALUES ('snack_truffle', 'snack', 2, 0)",
+            [],
+        );
+    }
 
     // Seed initial quests if empty with 0 starting progress
     let quests_count: i32 = conn

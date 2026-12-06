@@ -557,7 +557,7 @@
     <!-- Monthly Metrics Dials -->
     <div class="grid grid-cols-2 md:grid-cols-4 gap-3 md:gap-4">
       <div class="bg-zinc-900/90 border border-zinc-800/80 rounded-2xl p-4 flex flex-col justify-between">
-        <span class="text-xs font-bold text-zinc-400 uppercase tracking-wider">Total Spent ({summary?.month})</span>
+        <span class="text-xs font-bold text-zinc-400 uppercase tracking-wider">Total Spent{summary?.month ? ` (${summary.month})` : ''}</span>
         <div class="mt-2 text-2xl font-black text-zinc-100 font-mono">
           ${summary?.totalSpent.toFixed(2) ?? '0.00'}
         </div>

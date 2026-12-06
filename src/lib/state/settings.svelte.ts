@@ -26,7 +26,7 @@ export async function loadSettings() {
     settingsState.ollama_server_url = s.ollama_server_url;
     settingsState.tts_voice_style = s.tts_voice_style;
     settingsState.use_simulated_biometrics = s.use_simulated_biometrics;
-    settingsState.goblin_name = 'Gribble';
+    settingsState.goblin_name = s.goblin_name || 'Gribble';
     settingsState.goblin_personality = s.goblin_personality;
   } catch (e) {
     console.error('Failed to load settings:', e);
@@ -45,7 +45,7 @@ export async function saveSettings() {
         ollama_server_url: settingsState.ollama_server_url,
         tts_voice_style: settingsState.tts_voice_style,
         use_simulated_biometrics: settingsState.use_simulated_biometrics,
-        goblin_name: 'Gribble',
+        goblin_name: settingsState.goblin_name?.trim() || 'Gribble',
         goblin_personality: settingsState.goblin_personality,
       },
     });

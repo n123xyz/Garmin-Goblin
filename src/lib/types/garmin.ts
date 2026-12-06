@@ -94,6 +94,34 @@ export interface GoblinQuest {
   is_completed: boolean;
   is_claimed: boolean;
   expires_at?: string;
+  is_custom?: boolean;
+}
+
+export type ArmorySlot = 'hat' | 'held' | 'aura' | 'cavern' | 'snack';
+
+export interface GoblinInventoryItem {
+  item_id: string;
+  slot: ArmorySlot | string;
+  quantity: number;
+  is_equipped: boolean;
+  purchased_at: string;
+}
+
+export interface GoblinShopResponse {
+  profile: GoblinProfile;
+  inventory: GoblinInventoryItem[];
+}
+
+export interface DailyRitualsStatus {
+  date: string;
+  completed_keys: string[];
+  streak_days: number;
+}
+
+export interface DailyRitualCompleteResult {
+  profile: GoblinProfile;
+  rituals: DailyRitualsStatus;
+  newly_completed: boolean;
 }
 
 export interface HealthInsight {
