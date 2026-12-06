@@ -53,39 +53,45 @@ open class BuildTask : DefaultTask() {
         val targetEnvKey = targetTriple.uppercase().replace("-", "_")
         val targetEnvKeySmall = targetTriple.replace("-", "_")
 
-        val repoRoot = File(project.projectDir, rootDirRel ?: "../../../").canonicalFile
-        val srcTauriDir = File(repoRoot, "src-tauri").canonicalFile
+        val srcTauriDir = File(project.projectDir, rootDirRel ?: "../../../").canonicalFile
         val isRelease = release == true
         val releaseFlag = if (isRelease) "--release" else ""
         val profileDir = if (isRelease) "release" else "debug"
 
-        val cmd = """
-            export PATH=${cargoBin}:${llvmBin.absolutePath}:${'$'}PATH
-            export CC_$targetEnvKeySmall=${File(llvmBin, clangTarget).absolutePath}
-            export CXX_$targetEnvKeySmall=${File(llvmBin, clangCppTarget).absolutePath}
-            export AR_$targetEnvKeySmall=${File(llvmBin, "llvm-ar").absolutePath}
-            export CARGO_TARGET_${targetEnvKey}_LINKER=${File(llvmBin, clangTarget).absolutePath}
-            export CARGO_TARGET_${targetEnvKey}_RUSTFLAGS="-Clink-arg=-landroid -Clink-arg=-llog -Clink-arg=-lOpenSLES"
-            cargo build --target $targetTriple $releaseFlag
-        """.trimIndent()
-
-        project.exec {
-            workingDir(srcTauriDir)
-            executable("bash")
-            args("-c", cmd)
-        }.assertNormalExitValue()
-
         val builtSo = File(srcTauriDir, "target/$targetTriple/$profileDir/libgarmin_goblin_lib.so")
+        val jniOutDir = File(project.projectDir, "src/main/jniLibs/$abiDir")
+        val destSo = File(jniOutDir, "libgarmin_goblin_lib.so")
+
+        // When invoked via `tauri android build`, Tauri CLI already compiled and linked the .so
+        // before running Gradle. Only invoke cargo directly if not already built (e.g. Android Studio).
+        if (!builtSo.exists()) {
+            val cmd = """
+                export PATH=${cargoBin}:${llvmBin.absolutePath}:${'$'}PATH
+                export CC_$targetEnvKeySmall=${File(llvmBin, clangTarget).absolutePath}
+                export CXX_$targetEnvKeySmall=${File(llvmBin, clangCppTarget).absolutePath}
+                export AR_$targetEnvKeySmall=${File(llvmBin, "llvm-ar").absolutePath}
+                export CARGO_TARGET_${targetEnvKey}_LINKER=${File(llvmBin, clangTarget).absolutePath}
+                export CARGO_TARGET_${targetEnvKey}_RUSTFLAGS="-Clink-arg=-landroid -Clink-arg=-llog -Clink-arg=-lOpenSLES"
+                cargo build --target $targetTriple $releaseFlag
+            """.trimIndent()
+
+            project.exec {
+                workingDir(srcTauriDir)
+                executable("bash")
+                args("-c", cmd)
+            }.assertNormalExitValue()
+        }
+
         if (!builtSo.exists()) {
             throw GradleException("Expected built Rust library not found at: ${builtSo.absolutePath}")
         }
 
-        val jniOutDir = File(project.projectDir, "src/main/jniLibs/$abiDir")
         jniOutDir.mkdirs()
-        val destSo = File(jniOutDir, "libgarmin_goblin_lib.so")
-        if (destSo.exists() || java.nio.file.Files.isSymbolicLink(destSo.toPath())) {
-            destSo.delete()
+        if (!destSo.exists() || destSo.canonicalPath != builtSo.canonicalPath) {
+            if (destSo.exists() || java.nio.file.Files.isSymbolicLink(destSo.toPath())) {
+                destSo.delete()
+            }
+            builtSo.copyTo(destSo, overwrite = true)
         }
-        builtSo.copyTo(destSo, overwrite = true)
     }
 }
