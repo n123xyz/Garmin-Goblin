@@ -1,5 +1,4 @@
 import java.util.Properties
-import java.io.FileInputStream
 
 plugins {
     id("com.android.application")
@@ -26,17 +25,35 @@ android {
         versionName = tauriProperties.getProperty("tauri.android.versionName", "1.0")
     }
     val keystorePropertiesFile = rootProject.file("keystore.properties")
-    val hasReleaseKeystore = keystorePropertiesFile.exists()
+    val keystoreProperties = Properties().apply {
+        if (keystorePropertiesFile.exists()) {
+            keystorePropertiesFile.reader(Charsets.UTF_8).use { load(it) }
+        }
+    }
+    val envStoreFile = System.getenv("ANDROID_KEYSTORE_PATH")?.takeIf { it.isNotBlank() }
+    val envStorePassword = System.getenv("ANDROID_KEYSTORE_PASSWORD")?.takeIf { it.isNotEmpty() }
+    val envKeyPassword = System.getenv("ANDROID_KEY_PASSWORD")?.takeIf { it.isNotEmpty() }
+    val envKeyAlias = System.getenv("ANDROID_KEY_ALIAS")?.takeIf { it.isNotBlank() }
+
+    val releaseStoreFilePath = envStoreFile ?: keystoreProperties.getProperty("storeFile")
+    val releaseStorePassword = envStorePassword
+        ?: keystoreProperties.getProperty("storePassword")
+        ?: keystoreProperties.getProperty("password")
+    val releaseKeyPassword = envKeyPassword
+        ?: keystoreProperties.getProperty("keyPassword")
+        ?: releaseStorePassword
+    val releaseKeyAlias = envKeyAlias ?: keystoreProperties.getProperty("keyAlias")
+    val hasReleaseKeystore = !releaseStoreFilePath.isNullOrBlank() &&
+        !releaseStorePassword.isNullOrEmpty() &&
+        !releaseKeyAlias.isNullOrBlank()
+
     signingConfigs {
         if (hasReleaseKeystore) {
             create("release") {
-                val keystoreProperties = Properties().apply {
-                    load(FileInputStream(keystorePropertiesFile))
-                }
-                keyAlias = keystoreProperties["keyAlias"] as String
-                keyPassword = keystoreProperties["password"] as String
-                storeFile = file(keystoreProperties["storeFile"] as String)
-                storePassword = keystoreProperties["password"] as String
+                keyAlias = releaseKeyAlias!!
+                keyPassword = releaseKeyPassword!!
+                storeFile = file(releaseStoreFilePath!!)
+                storePassword = releaseStorePassword!!
             }
         }
     }

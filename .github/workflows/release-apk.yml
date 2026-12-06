@@ -54,6 +54,95 @@ jobs:
           distribution: 'temurin'
           java-version: '17'
 
+      - name: Configure & verify Android release signing keystore
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+        run: |
+          set -euo pipefail
+          if [ -z "$ANDROID_KEYSTORE_BASE64" ] || [ -z "$ANDROID_KEYSTORE_PASSWORD" ] || [ -z "$ANDROID_KEY_ALIAS" ]; then
+            echo "::error::Missing Android signing secrets (ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS)."
+            exit 1
+          fi
+
+          KEYSTORE_PATH="${RUNNER_TEMP}/release-keystore.jks"
+          umask 077
+          if ! printf '%s' "$ANDROID_KEYSTORE_BASE64" | tr -d '[:space:]' | base64 --decode > "$KEYSTORE_PATH" 2>/dev/null || [ ! -s "$KEYSTORE_PATH" ]; then
+            echo "::error::Failed to base64-decode ANDROID_KEYSTORE_BASE64 into a valid keystore file."
+            exit 1
+          fi
+          chmod 600 "$KEYSTORE_PATH"
+
+          TRIM_STORE_PASS="$(printf '%s' "$ANDROID_KEYSTORE_PASSWORD" | tr -d '\r\n' | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')"
+          TRIM_ALIAS="$(printf '%s' "$ANDROID_KEY_ALIAS" | tr -d '\r\n' | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')"
+          TRIM_KEY_PASS="$(printf '%s' "${ANDROID_KEY_PASSWORD:-}" | tr -d '\r\n' | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')"
+          [ -n "$TRIM_STORE_PASS" ] && printf '::add-mask::%s\n' "$TRIM_STORE_PASS"
+          [ -n "$TRIM_KEY_PASS" ] && printf '::add-mask::%s\n' "$TRIM_KEY_PASS"
+
+          TRIM_NEEDED="false"
+          if KT_PASS="$ANDROID_KEYSTORE_PASSWORD" keytool -list -keystore "$KEYSTORE_PATH" -storepass:env KT_PASS >/dev/null 2>&1; then
+            RESOLVED_STORE_PASS="$ANDROID_KEYSTORE_PASSWORD"
+          elif [ -n "$TRIM_STORE_PASS" ] && KT_PASS="$TRIM_STORE_PASS" keytool -list -keystore "$KEYSTORE_PATH" -storepass:env KT_PASS >/dev/null 2>&1; then
+            RESOLVED_STORE_PASS="$TRIM_STORE_PASS"
+            TRIM_NEEDED="true"
+          else
+            echo "::error::ANDROID_KEYSTORE_PASSWORD does not unlock the decoded ANDROID_KEYSTORE_BASE64 keystore. Re-verify both GitHub secrets."
+            exit 1
+          fi
+
+          if KT_PASS="$RESOLVED_STORE_PASS" keytool -list -keystore "$KEYSTORE_PATH" -storepass:env KT_PASS -alias "$ANDROID_KEY_ALIAS" >/dev/null 2>&1; then
+            RESOLVED_ALIAS="$ANDROID_KEY_ALIAS"
+          elif [ -n "$TRIM_ALIAS" ] && KT_PASS="$RESOLVED_STORE_PASS" keytool -list -keystore "$KEYSTORE_PATH" -storepass:env KT_PASS -alias "$TRIM_ALIAS" >/dev/null 2>&1; then
+            RESOLVED_ALIAS="$TRIM_ALIAS"
+            TRIM_NEEDED="true"
+          else
+            echo "::error::ANDROID_KEY_ALIAS was not found in the decoded keystore."
+            exit 1
+          fi
+
+          if [ -n "${ANDROID_KEY_PASSWORD:-}" ]; then
+            if [ "$TRIM_NEEDED" = "true" ] && [ -n "$TRIM_KEY_PASS" ]; then
+              RESOLVED_KEY_PASS="$TRIM_KEY_PASS"
+            else
+              RESOLVED_KEY_PASS="$ANDROID_KEY_PASSWORD"
+            fi
+          else
+            RESOLVED_KEY_PASS="$RESOLVED_STORE_PASS"
+          fi
+
+          VERIFY_JAVA="${RUNNER_TEMP}/VerifyKeystore.java"
+          cat <<'JAVA' > "$VERIFY_JAVA"
+          import java.io.File;
+          import java.security.Key;
+          import java.security.KeyStore;
+
+          public class VerifyKeystore {
+              public static void main(String[] args) throws Exception {
+                  String path = System.getenv("KT_PATH");
+                  String storePass = System.getenv("KT_STORE_PASS");
+                  String keyPass = System.getenv("KT_KEY_PASS");
+                  String alias = System.getenv("KT_ALIAS");
+                  KeyStore ks = KeyStore.getInstance(new File(path), storePass.toCharArray());
+                  Key key = ks.getKey(alias, keyPass.toCharArray());
+                  if (key == null) {
+                      System.exit(2);
+                  }
+              }
+          }
+          JAVA
+          if ! KT_PATH="$KEYSTORE_PATH" KT_STORE_PASS="$RESOLVED_STORE_PASS" KT_KEY_PASS="$RESOLVED_KEY_PASS" KT_ALIAS="$RESOLVED_ALIAS" java "$VERIFY_JAVA" >/dev/null 2>&1; then
+            rm -f "$VERIFY_JAVA"
+            echo "::error::Key password could not unlock the private key for ANDROID_KEY_ALIAS. If the key password differs from ANDROID_KEYSTORE_PASSWORD, configure the ANDROID_KEY_PASSWORD secret."
+            exit 1
+          fi
+          rm -f "$VERIFY_JAVA"
+
+          echo "ANDROID_KEYSTORE_PATH=${KEYSTORE_PATH}" >> "$GITHUB_ENV"
+          echo "ANDROID_SIGNING_TRIM_WHITESPACE=${TRIM_NEEDED}" >> "$GITHUB_ENV"
+          echo "Android release keystore verified successfully."
+
       - name: Install Android API 36 & NDK
         run: |
           ANDROID_SDK_ROOT="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
@@ -94,27 +183,27 @@ jobs:
           chmod +x ./libraries/fetch_qualcomm_library.sh
           ./libraries/fetch_qualcomm_library.sh
 
-      - name: Configure Android release signing keystore
-        env:
-          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
-          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
-        run: |
-          if [ -z "$ANDROID_KEYSTORE_BASE64" ] || [ -z "$ANDROID_KEYSTORE_PASSWORD" ] || [ -z "$ANDROID_KEY_ALIAS" ]; then
-            echo "::error::Missing Android signing secrets (ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS)."
-            exit 1
-          fi
-          KEYSTORE_PATH="${GITHUB_WORKSPACE}/release-keystore.jks"
-          echo "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$KEYSTORE_PATH"
-          printf "password=%s\nkeyAlias=%s\nstoreFile=%s\n" \
-            "$ANDROID_KEYSTORE_PASSWORD" "$ANDROID_KEY_ALIAS" "$KEYSTORE_PATH" \
-            > src-tauri/gen/android/keystore.properties
-
       - name: Install frontend dependencies
         run: pnpm install --no-frozen-lockfile
 
       - name: Build signed release APK
-        run: pnpm tauri android build --apk
+        env:
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+        run: |
+          set -euo pipefail
+          if [ "${ANDROID_SIGNING_TRIM_WHITESPACE:-false}" = "true" ]; then
+            ANDROID_KEYSTORE_PASSWORD="$(printf '%s' "$ANDROID_KEYSTORE_PASSWORD" | tr -d '\r\n' | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')"
+            ANDROID_KEY_ALIAS="$(printf '%s' "$ANDROID_KEY_ALIAS" | tr -d '\r\n' | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')"
+            printf '::add-mask::%s\n' "$ANDROID_KEYSTORE_PASSWORD"
+            if [ -n "${ANDROID_KEY_PASSWORD:-}" ]; then
+              ANDROID_KEY_PASSWORD="$(printf '%s' "$ANDROID_KEY_PASSWORD" | tr -d '\r\n' | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')"
+              printf '::add-mask::%s\n' "$ANDROID_KEY_PASSWORD"
+            fi
+            export ANDROID_KEYSTORE_PASSWORD ANDROID_KEY_PASSWORD ANDROID_KEY_ALIAS
+          fi
+          pnpm tauri android build --apk
 
       - name: Package APK release assets
         run: |
@@ -144,6 +233,7 @@ jobs:
       - name: Clean up signing secrets
         if: always()
         run: |
+          rm -f "${RUNNER_TEMP}/release-keystore.jks" "${RUNNER_TEMP}/VerifyKeystore.java"
           rm -f "${GITHUB_WORKSPACE}/release-keystore.jks"
           rm -f src-tauri/gen/android/keystore.properties
 
